@@ -13,13 +13,15 @@ import (
 const quiet = 6 * time.Hour // a gap this long starts a new conversation
 
 type Person struct {
-	Name                                                       string
-	Messages, Words, Media, Starts, Doubles, Laughs, Questions int
-	Share                                                      int
-	Reply                                                      string
-	Emojis                                                     []Count
-	SignatureEmoji                                             Count
-	replies                                                    []time.Duration
+	Name                                                                                   string
+	Messages, Words, Media, Starts, Doubles, Laughs, Questions, Characters, Exclaims, Caps int
+	Night, Morning, EmojisN, FirstReplies, LastWords                                       int
+	Share, WordShare, QuestionRate, ExclaimRate, CapsRate                                  int
+	AvgWords                                                                               float64
+	Reply                                                                                  string
+	Emojis                                                                                 []Count
+	SignatureEmoji                                                                         Count
+	replies                                                                                []time.Duration
 }
 
 type Count struct {
@@ -28,17 +30,57 @@ type Count struct {
 	By  string
 }
 
+type Bar struct {
+	Key    string
+	N, Pct int
+}
+
+type HourBar struct {
+	Label  string
+	N, Pct int
+}
+
+type DistinctWord struct {
+	Name, Word   string
+	Mine, Theirs int
+}
+
+type Comeback struct {
+	Name, Text, When, Span string
+}
+
+type EmojiMsg struct {
+	Name, Text string
+	Count      int
+}
+
+type Award struct {
+	Title, Name, Detail string
+}
+
 type Wrapped struct {
-	People                                 [2]*Person
-	Messages, Words, Media, BusyN          int
-	ExchangeMessages                       int
-	BusyDay, BusyWeekday, Month, Hour      string
-	From, To, FirstMessage                 string
-	LastMessage, Anniversary, ExchangeSpan string
-	ExchangePeople                         string
-	ChatStatus, ChatStory                  string
-	TopWords, TopEmojis                    []Count
-	Summary                                []string
+	People                                     [2]*Person
+	Messages, Words, Media, BusyN              int
+	Characters, ActiveDays, LongestStreak      int
+	AvgPerDay                                  float64
+	ExchangeMessages                           int
+	WeekdayN, WeekendN, WeekdayPct, WeekendPct int
+	BusyDay, BusyWeekday, Month, Hour, Year    string
+	From, To, FirstMessage                     string
+	LastMessage, Anniversary, ExchangeSpan     string
+	ExchangePeople                             string
+	ChatStatus, ChatStory                      string
+	FastestReply, FastestReplyName             string
+	SlowestReply, SlowestReplyName             string
+	LongestSilence, EmojiMonth                 string
+	Comeback                                   *Comeback
+	EmojiHeavy                                 *EmojiMsg
+	TopWords, TopEmojis, Phrases, SharedWords  []Count
+	MonthBars                                  []Bar
+	Hours                                      []HourBar
+	Distinct                                   []DistinctWord
+	Awards                                     []Award
+	Summary                                    []string
 }
 
 var stop = map[string]bool{}
@@ -53,14 +95,21 @@ func Analyze(msgs []Message) (*Wrapped, error) {
 	slices.SortStableFunc(msgs, func(a, b Message) int { return a.At.Compare(b.At) })
 	w := &Wrapped{}
 	people := map[string]*Person{}
-	words, emojis, days, months := map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}
+	words, emojis, days, months, years := map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}
 	mine := map[string]map[string]int{}
 	wordMine := map[string]map[string]int{}
+	activeDays := map[string]bool{}
+	phrases := map[string]int{}
+	emojiMonths := map[string]int{}
 	weekdays := map[string]int{}
 	var hours [24]int
 	conversationStart := 0
 	conversationPeople := map[string]bool{}
 	bestExchangeDuration := time.Duration(0)
+	longestGap := time.Duration(0)
+	comebackIdx := -1
+	emojiHeavyCount := 0
+	emojiHeavy := &EmojiMsg{}
 
 	for i, m := range msgs {
 		p := people[m.Sender]
@@ -74,27 +123,38 @@ func Analyze(msgs []Message) (*Wrapped, error) {
 			mine[m.Sender] = map[string]int{}
 		}
 		p.Messages++
+		if h := m.At.Hour(); h >= 22 || h < 4 {
+			p.Night++
+		} else if h >= 5 && h < 12 {
+			p.Morning++
+		}
 		if i == 0 {
 			p.Starts++
 		} else {
 			prev, gap := msgs[i-1], m.At.Sub(msgs[i-1].At)
 			if gap >= quiet {
 				updateExchange(w, msgs[conversationStart:i], conversationPeople, &bestExchangeDuration)
+				if pp := personByName(w, prev.Sender); pp != nil {
+					pp.LastWords++
+				}
 				conversationStart = i
 				conversationPeople = map[string]bool{}
-			}
-			switch {
-			case gap >= quiet:
 				p.Starts++
-			case prev.Sender != m.Sender:
+			} else if prev.Sender != m.Sender {
 				p.replies = append(p.replies, gap)
-			case gap >= 2*time.Minute:
+			} else if gap >= 2*time.Minute {
 				p.Doubles++
+			}
+			if gap > longestGap {
+				longestGap = gap
+				comebackIdx = i
 			}
 		}
 		conversationPeople[m.Sender] = true
+		activeDays[m.At.Format("2006-01-02")] = true
 		days[m.At.Format("2 January 2006")]++
 		months[m.At.Format("January 2006")]++
+		years[m.At.Format("2006")]++
 		weekdays[m.At.Weekday().String()]++
 		hours[m.At.Hour()]++
 
@@ -107,10 +167,18 @@ func Analyze(msgs []Message) (*Wrapped, error) {
 		if low == "this message was deleted" || low == "you deleted this message" || low == "null" {
 			continue
 		}
+		p.Characters += len([]rune(text))
 		if strings.Contains(low, "?") {
 			p.Questions++
 		}
+		if strings.Contains(low, "!") {
+			p.Exclaims++
+		}
+		if allCaps(text) {
+			p.Caps++
+		}
 		laughed := false
+		var tokens []string
 		for _, f := range strings.Fields(low) {
 			if strings.HasPrefix(f, "http") {
 				continue
@@ -119,6 +187,7 @@ func Analyze(msgs []Message) (*Wrapped, error) {
 			if f == "" {
 				continue
 			}
+			tokens = append(tokens, f)
 			p.Words++
 			laughed = laughed || strings.HasPrefix(f, "lol") || strings.HasPrefix(f, "lmao") || strings.Contains(f, "haha") || f == "kmk"
 			if !stop[f] && len([]rune(f)) > 1 {
@@ -129,15 +198,41 @@ func Analyze(msgs []Message) (*Wrapped, error) {
 				wordMine[f][m.Sender]++
 			}
 		}
+		for _, n := range []int{2, 3} {
+			for j := 0; j+n <= len(tokens); j++ {
+				parts := tokens[j : j+n]
+				meaningful := false
+				for _, t := range parts {
+					if !stop[t] {
+						meaningful = true
+					}
+				}
+				if meaningful {
+					phrases[strings.Join(parts, " ")]++
+				}
+			}
+		}
 		if laughed || strings.ContainsAny(text, "😂🤣") {
 			p.Laughs++
 		}
-		for _, e := range splitEmojis(text) {
+		es := splitEmojis(text)
+		for _, e := range es {
 			emojis[e]++
 			mine[m.Sender][e]++
 		}
+		if len(es) > 0 {
+			p.EmojisN += len(es)
+			emojiMonths[m.At.Format("January 2006")] += len(es)
+			if len(es) > emojiHeavyCount {
+				emojiHeavyCount = len(es)
+				emojiHeavy = &EmojiMsg{Name: m.Sender, Text: snippet(text), Count: len(es)}
+			}
+		}
 	}
 	updateExchange(w, msgs[conversationStart:], conversationPeople, &bestExchangeDuration)
+	if pp := personByName(w, msgs[len(msgs)-1].Sender); pp != nil {
+		pp.LastWords++
+	}
 	if len(people) != 2 {
 		return nil, errors.New("Only one person has messages here. Upload a chat between two people.")
 	}
@@ -146,6 +241,7 @@ func Analyze(msgs []Message) (*Wrapped, error) {
 		w.Messages += p.Messages
 		w.Words += p.Words
 		w.Media += p.Media
+		w.Characters += p.Characters
 		p.Emojis = top(mine[p.Name], 3)
 		if len(p.Emojis) > 0 {
 			p.SignatureEmoji = p.Emojis[0]
@@ -157,10 +253,25 @@ func Analyze(msgs []Message) (*Wrapped, error) {
 	}
 	w.People[0].Share = (w.People[0].Messages*100 + w.Messages/2) / w.Messages
 	w.People[1].Share = 100 - w.People[0].Share
+	if w.Words > 0 {
+		w.People[0].WordShare = (w.People[0].Words*100 + w.Words/2) / w.Words
+		w.People[1].WordShare = 100 - w.People[0].WordShare
+	}
+	for _, p := range w.People {
+		p.AvgWords = float64(p.Words) / float64(max(1, p.Messages-p.Media))
+		p.QuestionRate = p.Questions * 100 / max(1, p.Messages)
+		p.ExclaimRate = p.Exclaims * 100 / max(1, p.Messages)
+		p.CapsRate = p.Caps * 100 / max(1, p.Messages)
+	}
+
+	w.ActiveDays = len(activeDays)
+	w.AvgPerDay = float64(w.Messages) / float64(max(1, w.ActiveDays))
+
 	busy := top(days, 1)[0]
 	w.BusyDay, w.BusyN = busy.Key, busy.N
 	w.BusyWeekday = topWeekdays(weekdays)[0].Key
 	w.Month = top(months, 1)[0].Key
+	w.Year = top(years, 1)[0].Key
 	best := 0
 	for h, n := range hours {
 		if n > hours[best] {
@@ -173,13 +284,253 @@ func Analyze(msgs []Message) (*Wrapped, error) {
 	w.LastMessage = msgs[len(msgs)-1].At.Format("2 January 2006, 3:04 PM")
 	w.Anniversary = msgs[0].At.Format("2 January")
 	w.ExchangeSpan = span(bestExchangeDuration)
+
+	// Hour-of-day heatmap and busiest-month bars.
+	maxHour := 0
+	for _, n := range hours {
+		if n > maxHour {
+			maxHour = n
+		}
+	}
+	for h := 0; h < 24; h++ {
+		pct := 0
+		if maxHour > 0 {
+			pct = hours[h] * 100 / maxHour
+		}
+		if hours[h] > 0 && pct < 4 {
+			pct = 4
+		}
+		label := ""
+		switch h {
+		case 0:
+			label = "12a"
+		case 6:
+			label = "6a"
+		case 12:
+			label = "12p"
+		case 18:
+			label = "6p"
+		}
+		w.Hours = append(w.Hours, HourBar{Label: label, N: hours[h], Pct: pct})
+	}
+	if mb := top(months, 6); len(mb) > 0 {
+		maxMonth := mb[0].N
+		for _, c := range mb {
+			w.MonthBars = append(w.MonthBars, Bar{Key: c.Key, N: c.N, Pct: c.N * 100 / maxMonth})
+		}
+	}
+	weekend := weekdays["Saturday"] + weekdays["Sunday"]
+	w.WeekendN = weekend
+	w.WeekdayN = w.Messages - weekend
+	if w.Messages > 0 {
+		w.WeekendPct = (weekend*100 + w.Messages/2) / w.Messages
+		w.WeekdayPct = 100 - w.WeekendPct
+	}
+
+	// Longest daily streak.
+	keys := make([]string, 0, len(activeDays))
+	for k := range activeDays {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	streak, bestStreak := 0, 0
+	var prevDay time.Time
+	for i, k := range keys {
+		d, _ := time.Parse("2006-01-02", k)
+		if i == 0 || !d.Equal(prevDay.AddDate(0, 0, 1)) {
+			streak = 1
+		} else {
+			streak++
+		}
+		if streak > bestStreak {
+			bestStreak = streak
+		}
+		prevDay = d
+	}
+	w.LongestStreak = bestStreak
+
+	// Fastest and slowest replies across both people.
+	var fastest, slowest time.Duration
+	for _, p := range w.People {
+		for _, d := range p.replies {
+			if w.FastestReplyName == "" || d < fastest {
+				fastest = d
+				w.FastestReplyName = p.Name
+			}
+			if w.SlowestReplyName == "" || d > slowest {
+				slowest = d
+				w.SlowestReplyName = p.Name
+			}
+		}
+	}
+	if w.FastestReplyName != "" {
+		w.FastestReply = span(fastest)
+		w.SlowestReply = span(slowest)
+	}
+	if longestGap > 0 {
+		w.LongestSilence = span(longestGap)
+	}
+	if comebackIdx > 0 {
+		m := msgs[comebackIdx]
+		w.Comeback = &Comeback{
+			Name: m.Sender,
+			Text: snippet(m.Text),
+			When: m.At.Format("2 January 2006, 3:04 PM"),
+			Span: span(m.At.Sub(msgs[comebackIdx-1].At)),
+		}
+	}
+	if emojiHeavyCount > 0 {
+		w.EmojiHeavy = emojiHeavy
+	}
+	if em := top(emojiMonths, 1); len(em) > 0 {
+		w.EmojiMonth = em[0].Key
+	}
+
 	w.TopWords, w.TopEmojis = top(words, 5), top(emojis, 5)
 	for i := range w.TopWords {
 		w.TopWords[i].By = owners(wordMine[w.TopWords[i].Key])
 	}
+
+	// Shared and distinctive words.
+	a, b := w.People[0], w.People[1]
+	var shared []Count
+	for word, n := range words {
+		if wordMine[word][a.Name] > 0 && wordMine[word][b.Name] > 0 {
+			shared = append(shared, Count{Key: word, N: n})
+		}
+	}
+	slices.SortFunc(shared, func(x, y Count) int {
+		if x.N != y.N {
+			return y.N - x.N
+		}
+		return strings.Compare(x.Key, y.Key)
+	})
+	if len(shared) > 5 {
+		shared = shared[:5]
+	}
+	w.SharedWords = shared
+	for _, p := range w.People {
+		other := a
+		if other.Name == p.Name {
+			other = b
+		}
+		bestWord, bestMine, bestTheirs, found := "", 0, 0, false
+		for word, mineCount := range wordMine[p.Name] {
+			theirs := wordMine[other.Name][word]
+			if mineCount >= 2 && mineCount > theirs {
+				diff := mineCount - theirs
+				if !found || diff > bestMine-bestTheirs || (diff == bestMine-bestTheirs && mineCount > bestMine) {
+					bestWord, bestMine, bestTheirs, found = word, mineCount, theirs, true
+				}
+			}
+		}
+		if found {
+			w.Distinct = append(w.Distinct, DistinctWord{Name: p.Name, Word: bestWord, Mine: bestMine, Theirs: bestTheirs})
+		}
+	}
+
+	// Repeated phrases (bigrams and trigrams).
+	for k, n := range phrases {
+		if n >= 2 {
+			w.Phrases = append(w.Phrases, Count{Key: k, N: n})
+		}
+	}
+	slices.SortFunc(w.Phrases, func(x, y Count) int {
+		if x.N != y.N {
+			return y.N - x.N
+		}
+		return strings.Compare(x.Key, y.Key)
+	})
+	if len(w.Phrases) > 5 {
+		w.Phrases = w.Phrases[:5]
+	}
+
+	w.Awards = awards(w)
 	w.Summary = summarize(w.People[0], w.People[1])
 	w.ChatStatus, w.ChatStory = chatStory(w, hours)
 	return w, nil
+}
+
+func awards(w *Wrapped) []Award {
+	a, b := w.People[0], w.People[1]
+	out := []Award{}
+	if len(a.replies) > 0 && len(b.replies) > 0 {
+		ma, mb := median(a.replies), median(b.replies)
+		if ma != mb {
+			winner := a
+			if mb < ma {
+				winner = b
+			}
+			out = append(out, Award{Title: "Fastest Replier", Name: winner.Name, Detail: "typically replies in " + winner.Reply})
+		}
+	}
+	pick := func(title string, more func(*Person) int, detail func(*Person) string) {
+		av, bv := more(a), more(b)
+		if av == bv {
+			return
+		}
+		winner := a
+		if bv > av {
+			winner = b
+		}
+		out = append(out, Award{Title: title, Name: winner.Name, Detail: detail(winner)})
+	}
+	pick("Night Owl", func(p *Person) int { return p.Night }, func(p *Person) string {
+		return fmt.Sprintf("%d late-night messages", p.Night)
+	})
+	pick("Early Bird", func(p *Person) int { return p.Morning }, func(p *Person) string {
+		return fmt.Sprintf("%d morning messages", p.Morning)
+	})
+	pick("Wordiest", func(p *Person) int { return p.Words }, func(p *Person) string {
+		return fmt.Sprintf("%d words sent", p.Words)
+	})
+	pick("Emoji Champion", func(p *Person) int { return p.EmojisN }, func(p *Person) string {
+		return fmt.Sprintf("%d emojis used", p.EmojisN)
+	})
+	pick("Conversation Starter", func(p *Person) int { return p.Starts }, func(p *Person) string {
+		return fmt.Sprintf("started %d conversations", p.Starts)
+	})
+	pick("Last Word Champion", func(p *Person) int { return p.LastWords }, func(p *Person) string {
+		return fmt.Sprintf("%d final messages", p.LastWords)
+	})
+	pick("Most Dramatic Punctuator", func(p *Person) int { return p.Exclaims }, func(p *Person) string {
+		return fmt.Sprintf("%d messages with !", p.Exclaims)
+	})
+	pick("Double-Text Champion", func(p *Person) int { return p.Doubles }, func(p *Person) string {
+		return fmt.Sprintf("%d double texts", p.Doubles)
+	})
+	return out
+}
+
+func allCaps(s string) bool {
+	letters, upper := 0, 0
+	for _, r := range s {
+		if unicode.IsLetter(r) {
+			letters++
+			if unicode.IsUpper(r) {
+				upper++
+			}
+		}
+	}
+	return letters >= 2 && upper == letters
+}
+
+func snippet(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	r := []rune(s)
+	if len(r) > 80 {
+		return string(r[:79]) + "…"
+	}
+	return s
+}
+
+func personByName(w *Wrapped, name string) *Person {
+	for _, p := range w.People {
+		if p != nil && p.Name == name {
+			return p
+		}
+	}
+	return nil
 }
 
 func chatStory(w *Wrapped, hours [24]int) (string, string) {
@@ -285,6 +636,14 @@ func mediaCategory(s string) string {
 func updateExchange(w *Wrapped, msgs []Message, people map[string]bool, best *time.Duration) {
 	if len(people) < 2 || len(msgs) == 0 {
 		return
+	}
+	for _, m := range msgs[1:] {
+		if m.Sender != msgs[0].Sender {
+			if p := personByName(w, m.Sender); p != nil {
+				p.FirstReplies++
+			}
+			break
+		}
 	}
 	duration := msgs[len(msgs)-1].At.Sub(msgs[0].At)
 	if len(msgs) > w.ExchangeMessages || len(msgs) == w.ExchangeMessages && duration > *best {

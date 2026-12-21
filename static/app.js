@@ -18,7 +18,7 @@ const startMusic = async () => {
     musicButton.setAttribute('aria-pressed', 'true');
     stopRetrying();
   } catch (_) {
-    musicButton.textContent = 'Tap to start music';
+    musicButton.textContent = 'Tap for music';
   }
 };
 
@@ -32,14 +32,14 @@ musicButton.addEventListener('click', async () => {
     await startMusic();
   } else {
     music.pause();
-    musicButton.textContent = 'Play background music';
+    musicButton.textContent = 'Play music';
     musicButton.setAttribute('aria-pressed', 'false');
   }
 });
 
 music.addEventListener('pause', () => {
   musicStarted = false;
-  musicButton.textContent = 'Play background music';
+  musicButton.textContent = 'Play music';
   musicButton.setAttribute('aria-pressed', 'false');
 });
 
@@ -70,17 +70,79 @@ document.addEventListener('change', async (e) => {
   }
 });
 
+// Privacy mode blurs names and chat snippets.
+const privacyButton = document.getElementById('privacy-toggle');
+const showPrivacyButton = () => {
+  if (document.getElementById('card')) privacyButton.hidden = false;
+};
+document.body.addEventListener('htmx:afterSwap', showPrivacyButton);
+showPrivacyButton();
+privacyButton.addEventListener('click', () => {
+  const on = document.body.classList.toggle('privacy');
+  privacyButton.setAttribute('aria-pressed', String(on));
+  privacyButton.textContent = on ? 'Privacy on' : 'Privacy mode';
+});
+
+// Animated number counters, started when a count scrolls into view.
+const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const runCounter = (el) => {
+  const target = Number(String(el.textContent).replace(/[^\d]/g, ''));
+  if (!Number.isFinite(target) || target <= 0) return;
+  const start = performance.now();
+  const duration = 900;
+  const tick = (now) => {
+    const p = Math.min((now - start) / duration, 1);
+    const eased = 1 - Math.pow(1 - p, 3);
+    el.textContent = Math.round(target * eased);
+    if (p < 1) requestAnimationFrame(tick);
+  };
+  el.textContent = '0';
+  requestAnimationFrame(tick);
+};
+const counterObserver = !reduceMotion && 'IntersectionObserver' in window
+  ? new IntersectionObserver((entries, obs) => {
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return;
+        obs.unobserve(entry.target);
+        runCounter(entry.target);
+      });
+    }, { threshold: 0.4 })
+  : null;
+const watchCounters = () => {
+  if (reduceMotion) return;
+  document.querySelectorAll('#out strong').forEach((el) => {
+    if (counterObserver) counterObserver.observe(el);
+    else runCounter(el);
+  });
+};
+document.body.addEventListener('htmx:afterSwap', watchCounters);
+
 // Draw the share image on a canvas and download it.
 document.addEventListener('click', (e) => {
   if (!e.target.closest('#card button')) return;
   const d = document.getElementById('card').dataset;
   const c = Object.assign(document.createElement('canvas'), { width: 1080, height: 1920 });
   const x = c.getContext('2d');
-  x.fillStyle = '#2b1238';
+  x.fillStyle = '#000';
   x.fillRect(0, 0, 1080, 1920);
+  const glow = (gx, gy, r, rgba) => {
+    const g = x.createRadialGradient(gx, gy, 0, gx, gy, r);
+    g.addColorStop(0, rgba);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    x.fillStyle = g;
+    x.fillRect(0, 0, 1080, 1920);
+  };
+  glow(900, 0, 1100, 'rgba(167,139,250,.45)');
+  glow(0, 1920, 1000, 'rgba(244,114,182,.3)');
+  x.strokeStyle = 'rgba(255,255,255,.14)';
+  x.lineWidth = 2;
+  x.beginPath();
+  if (x.roundRect) x.roundRect(48, 48, 984, 1824, 56);
+  else x.rect(48, 48, 984, 1824);
+  x.stroke();
   const line = (text, y, size, color) => {
     x.fillStyle = color;
-    x.font = `bold ${size}px "Trebuchet MS", sans-serif`;
+    x.font = `bold ${size}px -apple-system, "SF Pro Display", "Segoe UI", sans-serif`;
     const words = String(text).split(/\s+/);
     let row = '';
     for (const word of words) {
@@ -96,13 +158,20 @@ document.addEventListener('click', (e) => {
     if (row) x.fillText(row, 90, y, 900);
     return y;
   };
-  line('Chat Wrapped', 240, 100, '#ffc234');
-  line(d.names, 360, 60, '#fffaf0');
-  line(d.messages, 800, 260, '#ff7aa2');
-  line('messages', 900, 80, '#fffaf0');
-  line('Biggest day', 1420, 50, '#fffaf0');
-  line(d.day, 1510, 80, '#fffaf0');
-  line(`Chat anniversary: ${d.anniversary}`, 1660, 52, '#ffc234');
+  line('CHAT WRAPPED', 230, 38, '#98989f');
+  line(d.names, 350, 68, '#f5f5f7');
+  const num = x.createLinearGradient(90, 560, 990, 900);
+  num.addColorStop(0, '#ffffff');
+  num.addColorStop(.55, '#c4b5fd');
+  num.addColorStop(1, '#f472b6');
+  line(d.messages, 836, 280, num);
+  line('messages', 930, 72, '#f5f5f7');
+  x.fillStyle = 'rgba(255,255,255,.12)';
+  x.fillRect(90, 1320, 900, 2);
+  line('Biggest day', 1430, 42, '#98989f');
+  line(d.day, 1510, 68, '#f5f5f7');
+  line('Chat anniversary', 1660, 42, '#98989f');
+  line(d.anniversary, 1740, 68, '#fbbf24');
   c.toBlob((blob) => {
     if (!blob) return;
     const url = URL.createObjectURL(blob);

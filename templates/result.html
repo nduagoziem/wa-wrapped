@@ -1,13 +1,193 @@
-{{define "error"}}<section class="slide plum"><h2>{{.}}</h2><a class="button" href="/">Try another file</a></section>{{end}}
+{{define "error"}}<section class="slide plum"><p class="eyebrow">Chat Wrapped</p><h2>{{.}}</h2><a class="button" href="/">Try another file</a></section>{{end}}
 {{$a := index .People 0}}{{$b := index .People 1}}
-<section class="slide plum"><h2>{{$a.Name}} and {{$b.Name}}</h2><p>{{.From}} to {{.To}}. Scroll down.</p></section>
-<section class="slide plum"><p>Your chat began on</p><h2>{{.Anniversary}}</h2><p>First message: {{.FirstMessage}}</p><p>Most recent message: {{.LastMessage}}</p><p class="small">Your chat anniversary is {{.Anniversary}}, based on the earliest message in this export.</p></section>
-<section class="slide gold"><p>You sent each other</p><strong>{{.Messages}}</strong><h2>messages</h2><p>{{.Words}} words and {{.Media}} media files</p></section>
-<section class="slide pink"><h2>Who talks most</h2>{{range .People}}<div class="bar" style="width:{{.Share}}%"></div><p>{{.Name}}: {{.Share}}% ({{.Messages}})</p>{{end}}</section>
-<section class="slide teal"><p>Your biggest day</p><h2>{{.BusyDay}}</h2><p>{{.BusyN}} messages. You chat most on {{.BusyWeekday}}. Your top month was {{.Month}}, and your favourite hour starts at {{.Hour}}.</p></section>
-<section class="slide plum"><h2>Your signature emojis</h2>{{range .People}}<p>{{if .SignatureEmoji.Key}}<span class="big">{{.SignatureEmoji.Key}}</span> {{.Name}}’s top emoji · {{.SignatureEmoji.N}} uses{{else}}{{.Name}} has no emojis in this chat{{end}}</p>{{end}}<p>Most-used overall: {{range .TopEmojis}}{{.Key}} {{else}}None at all.{{end}}</p></section>
-<section class="slide pink"><h2>Your most-used words</h2><ol>{{range .TopWords}}<li>{{.Key}} <span>{{.N}} total · used most by {{.By}}</span></li>{{else}}<li>No notable words yet.</li>{{end}}</ol></section>
-<section class="slide teal"><h2>Starting and replying</h2>{{range .People}}<p><b>{{.Name}}</b><br>Started {{.Starts}} conversations<br>Typical reply: {{.Reply}}</p>{{end}}</section>
-<section class="slide gold"><p>Your longest back-and-forth</p><strong>{{.ExchangeMessages}}</strong><h2>messages in one conversation</h2><p>{{.ExchangePeople}} · {{.ExchangeSpan}}</p></section>
-<section class="slide plum"><p>How you two chat</p><h2>{{.ChatStatus}}</h2><p>{{.ChatStory}}</p><h3>Your receipts</h3><p class="bubble">{{.Messages}} messages · most active {{.BusyWeekday}} · typical replies {{$a.Reply}} and {{$b.Reply}}</p>{{range .Summary}}<p class="bubble">{{.}}</p>{{end}}</section>
-<section class="slide gold" id="card" data-names="{{$a.Name}} and {{$b.Name}}" data-messages="{{.Messages}}" data-day="{{.BusyDay}}" data-anniversary="{{.Anniversary}}"><h2>Keep it</h2><button class="button" type="button">Save share image</button><a href="/">Wrap another chat</a></section>
+<section class="slide plum">
+  <p class="eyebrow">Chat Wrapped</p>
+  <h1 class="gradient pname">{{$a.Name}} &amp; {{$b.Name}}</h1>
+  <p>{{.From}} to {{.To}}</p>
+  <div class="scroll-hint" aria-hidden="true"><span>Swipe up</span><i></i></div>
+</section>
+<section class="slide teal">
+  <p class="eyebrow">Your chat anniversary</p>
+  <h2>{{.Anniversary}}</h2>
+  <div class="card stats">
+    <div><span>First message</span><b>{{.FirstMessage}}</b></div>
+    <div><span>Most recent</span><b>{{.LastMessage}}</b></div>
+  </div>
+  <p class="small">Your chat anniversary is {{.Anniversary}}, based on the earliest message in this export.</p>
+</section>
+<section class="slide gold">
+  <p class="eyebrow">Total messages</p>
+  <strong>{{.Messages}}</strong>
+  <h2>messages</h2>
+  <p>{{.Words}} words · {{.Characters}} characters · {{.Media}} media files</p>
+  <div class="card stats">
+    <div><span>Active days</span><b>{{.ActiveDays}}</b></div>
+    <div><span>Average per active day</span><b>{{printf "%.1f" .AvgPerDay}} messages</b></div>
+  </div>
+</section>
+<section class="slide pink">
+  <p class="eyebrow">Balance</p>
+  <h2>Who talks most</h2>
+  <div class="card">
+  {{range .People}}
+    <div class="person">
+      <div class="person-head"><span class="pname">{{.Name}}</span><b>{{.Share}}%</b></div>
+      <div class="track"><div class="bar" style="width:{{.Share}}%"></div></div>
+      <span class="meta">{{.Messages}} messages · {{.WordShare}}% of words</span>
+      <div class="minigrid">
+        <div><span>Avg length</span><b>{{printf "%.1f" .AvgWords}} words</b></div>
+        <div><span>Questions</span><b>{{.QuestionRate}}%</b></div>
+        <div><span>Exclaims</span><b>{{.ExclaimRate}}%</b></div>
+        <div><span>ALL CAPS</span><b>{{.CapsRate}}%</b></div>
+      </div>
+    </div>
+  {{end}}
+  </div>
+</section>
+<section class="slide teal">
+  <p class="eyebrow">Biggest day</p>
+  <h2>{{.BusyDay}}</h2>
+  <p><b>{{.BusyN}}</b> messages in one day.</p>
+  <div class="card stats">
+    <div><span>Busiest weekday</span><b>{{.BusyWeekday}}</b></div>
+    <div><span>Top month</span><b>{{.Month}}</b></div>
+    <div><span>Favourite hour</span><b>{{.Hour}}</b></div>
+  </div>
+</section>
+<section class="slide plum">
+  <p class="eyebrow">Time &amp; rhythm</p>
+  <h2>When you talk</h2>
+  <div class="card">
+    <span class="card-title">Hour of day</span>
+    <div class="hours">
+    {{range .Hours}}<div class="hour"><div class="hbar-wrap"><div class="hbar" style="height:{{.Pct}}%"></div></div><span>{{.Label}}</span></div>{{end}}
+    </div>
+  </div>
+  <div class="card stats">
+    <div><span>Weekday messages</span><b>{{.WeekdayN}} · {{.WeekdayPct}}%</b></div>
+    <div><span>Weekend messages</span><b>{{.WeekendN}} · {{.WeekendPct}}%</b></div>
+    <div><span>Top year</span><b>{{.Year}}</b></div>
+  </div>
+  {{if .MonthBars}}
+  <div class="card">
+    <span class="card-title">Busiest months</span>
+    <div class="barlist">
+    {{range .MonthBars}}<div class="brow"><span>{{.Key}}</span><div class="track"><div class="bar" style="width:{{.Pct}}%"></div></div><b>{{.N}}</b></div>{{end}}
+    </div>
+  </div>
+  {{end}}
+</section>
+<section class="slide plum">
+  <p class="eyebrow">Emojis</p>
+  <h2>Your signature emojis</h2>
+  <div class="card people-emojis">
+  {{range .People}}
+    <div class="emoji-person">
+    {{if .SignatureEmoji.Key}}
+      <span class="big">{{.SignatureEmoji.Key}}</span>
+      <b class="pname">{{.Name}}’s top emoji</b>
+      <span class="meta">{{.SignatureEmoji.N}} uses</span>
+    {{else}}
+      <b class="pname">{{.Name}}</b>
+      <span class="meta">No emojis in this chat</span>
+    {{end}}
+    </div>
+  {{end}}
+  </div>
+  <p class="pills">Most-used overall: {{range .TopEmojis}}<span class="pill">{{.Key}}</span>{{else}}None at all.{{end}}</p>
+  {{if .EmojiMonth}}<p class="small">Emojis peaked in {{.EmojiMonth}}.</p>{{end}}
+  {{if .EmojiHeavy}}<p class="bubble">Emoji-heavy message: “{{.EmojiHeavy.Text}}” — {{.EmojiHeavy.Name}}, {{.EmojiHeavy.Count}} emojis</p>{{end}}
+</section>
+<section class="slide pink">
+  <p class="eyebrow">Vocabulary</p>
+  <h2>Your most-used words</h2>
+  <ol class="words">
+  {{range .TopWords}}<li><b>{{.Key}}</b><span>{{.N}} total · used most by {{.By}}</span></li>{{else}}<li><b>No notable words yet.</b></li>{{end}}
+  </ol>
+  {{if .SharedWords}}
+  <h3 class="eyebrow">Words you both use</h3>
+  <div class="pills">{{range .SharedWords}}<span class="pill text-pill">{{.Key}} · {{.N}}</span>{{end}}</div>
+  {{end}}
+  {{if .Phrases}}
+  <h3 class="eyebrow">Phrases you repeat</h3>
+  <div class="pills">{{range .Phrases}}<span class="pill text-pill">{{.Key}} · {{.N}}</span>{{end}}</div>
+  {{end}}
+  {{if .Distinct}}
+  <h3 class="eyebrow">Distinctive words</h3>
+  <div class="grid2">
+  {{range .Distinct}}<div class="card distinct"><b>{{.Word}}</b><span class="meta pname">{{.Name}}</span><span class="meta">used it {{.Mine}}× vs {{.Theirs}}×</span></div>{{end}}
+  </div>
+  {{end}}
+</section>
+<section class="slide teal">
+  <p class="eyebrow">Conversation</p>
+  <h2>Starting and replying</h2>
+  <div class="grid2">
+  {{range .People}}
+    <div class="card">
+      <b class="name pname">{{.Name}}</b>
+      <div class="stat"><span>Started</span><b>{{.Starts}}</b></div>
+      <div class="stat"><span>Typical reply</span><b>{{.Reply}}</b></div>
+      <div class="stat"><span>Replies first</span><b>{{.FirstReplies}}</b></div>
+      <div class="stat"><span>Double texts</span><b>{{.Doubles}}</b></div>
+      <div class="stat"><span>Last word</span><b>{{.LastWords}}</b></div>
+    </div>
+  {{end}}
+  </div>
+  <div class="card stats">
+    <div><span>Fastest reply</span><b>{{if .FastestReplyName}}{{.FastestReply}} · {{.FastestReplyName}}{{else}}No replies yet{{end}}</b></div>
+    <div><span>Slowest reply</span><b>{{if .SlowestReplyName}}{{.SlowestReply}} · {{.SlowestReplyName}}{{else}}No replies yet{{end}}</b></div>
+    <div><span>Longest silence</span><b>{{if .LongestSilence}}{{.LongestSilence}}{{else}}No gaps yet{{end}}</b></div>
+  </div>
+</section>
+<section class="slide pink">
+  <p class="eyebrow">Streaks &amp; gaps</p>
+  <h2>How long you kept going</h2>
+  <div class="card stats">
+    <div><span>Longest daily streak</span><b>{{.LongestStreak}} {{if eq .LongestStreak 1}}day{{else}}days{{end}}</b></div>
+    <div><span>Longest silence</span><b>{{if .LongestSilence}}{{.LongestSilence}}{{else}}None{{end}}</b></div>
+    <div><span>Most messages in a day</span><b>{{.BusyN}} · {{.BusyDay}}</b></div>
+  </div>
+  {{if .Comeback}}
+  <p class="eyebrow" style="margin-top:1.5rem">The comeback</p>
+  <p>After {{.Comeback.Span}} of silence, <b class="pname">{{.Comeback.Name}}</b> sent the first message.</p>
+  <p class="bubble">“{{.Comeback.Text}}”</p>
+  <p class="small">{{.Comeback.When}}</p>
+  {{end}}
+</section>
+<section class="slide gold">
+  <p class="eyebrow">Longest back-and-forth</p>
+  <strong>{{.ExchangeMessages}}</strong>
+  <h2>messages in one conversation</h2>
+  <p>{{.ExchangePeople}} · {{.ExchangeSpan}}</p>
+</section>
+<section class="slide plum">
+  <p class="eyebrow">How you two chat</p>
+  <h2>{{.ChatStatus}}</h2>
+  <p>{{.ChatStory}}</p>
+  <h3 class="eyebrow">Your receipts</h3>
+  <p class="bubble">{{.Messages}} messages · most active {{.BusyWeekday}} · typical replies {{$a.Reply}} and {{$b.Reply}}</p>
+  {{range .Summary}}<p class="bubble">{{.}}</p>{{end}}
+</section>
+{{if .Awards}}
+<section class="slide gold">
+  <p class="eyebrow">Superlatives</p>
+  <h2>Your awards</h2>
+  <div class="awards">
+  {{range .Awards}}<div class="card award"><span>{{.Title}}</span><b class="pname">{{.Name}}</b><span class="meta">{{.Detail}}</span></div>{{end}}
+  </div>
+</section>
+{{end}}
+<section class="slide gold" id="card" data-names="{{$a.Name}} and {{$b.Name}}" data-messages="{{.Messages}}" data-day="{{.BusyDay}}" data-anniversary="{{.Anniversary}}">
+  <p class="eyebrow">Keep it</p>
+  <div class="share-card">
+    <span class="mark">Chat Wrapped</span>
+    <h2 class="gradient pname">{{$a.Name}} &amp; {{$b.Name}}</h2>
+    <strong>{{.Messages}}</strong>
+    <span class="share-label">messages</span>
+    <div class="share-meta"><span>Biggest day</span><b>{{.BusyDay}}</b></div>
+    <div class="share-meta"><span>Chat anniversary</span><b>{{.Anniversary}}</b></div>
+  </div>
+  <button class="button" type="button">Save share image</button>
+  <a class="button ghost" href="/">Wrap another chat</a>
+</section>

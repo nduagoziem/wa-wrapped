@@ -2,7 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
 <title>Wa-Wrapped</title>
 <link rel="stylesheet" href="/static/style.css">
 <script src="/static/htmx.min.js" defer></script>
@@ -12,12 +13,20 @@
 <audio id="wrapped-music" autoplay loop preload="auto">
   <source src="/static/audio/memories.mp3" type="audio/mpeg">
 </audio>
-<button id="music-toggle" class="music-control" type="button" aria-pressed="false">Play background music</button>
+<header class="topbar">
+  <span class="brand"><i></i>Chat Wrapped</span>
+  <div class="topbar-actions">
+    <button id="privacy-toggle" class="music-control" type="button" aria-pressed="false" hidden>Privacy mode</button>
+    <button id="music-toggle" class="music-control" type="button" aria-pressed="false">Play music</button>
+  </div>
+</header>
 <main id="out">
   <section class="slide plum">
-    <h1>Your chat, wrapped</h1>
+    <p class="eyebrow">Chat Wrapped</p>
+    <h1 class="gradient">Your chat, wrapped.</h1>
     <p>See how you and one other person really talk.</p>
-    <form hx-post="/wrapped" hx-encoding="multipart/form-data" enctype="multipart/form-data" hx-trigger="ready" hx-target="#out">
+    <p class="badge"><i></i>Only you can see this · processed in memory, not stored</p>
+    <form class="card upload" hx-post="/wrapped" hx-encoding="multipart/form-data" enctype="multipart/form-data" hx-trigger="ready" hx-target="#out">
       <label class="button">Choose chat file
         <input type="file" name="chat" accept=".txt,.zip,.gz">
       </label>
@@ -31,6 +40,7 @@
     </form>
     <p id="status" role="status"></p>
     <p class="small">In WhatsApp, open the chat, tap Export chat and pick Without media. Your chat is processed in memory and is not stored by this app. If every date is ambiguous (for example 03/04/2026), choose its format above.</p>
+    <div class="scroll-hint" aria-hidden="true"><span>Swipe up</span><i></i></div>
   </section>
 </main>
 </body>
