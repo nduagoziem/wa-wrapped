@@ -20,18 +20,30 @@ var head = regexp.MustCompile(`^\[?(\d{1,2})[/.](\d{1,2})[/.](\d{2,4}),? (\d{1,2
 var clean = strings.NewReplacer("\u200e", "", "\u200f", "", "\u202f", " ", "\u00a0", " ", "\ufeff", "", "\r", "")
 
 func Parse(raw string) ([]Message, error) {
+	return ParseWithDateOrder(raw, "auto")
+}
+
+// ParseWithDateOrder parses a WhatsApp export. order is auto, dmy, or mdy.
+// An explicit order is useful for exports whose every date is ambiguous (for
+// example, a short chat exported in the first twelve days of each month).
+func ParseWithDateOrder(raw, order string) ([]Message, error) {
 	lines := strings.Split(clean.Replace(raw), "\n")
 
 	// A number above 12 reveals the date order. Day-first is the fallback.
-	monthFirst := false
-	for _, l := range lines {
-		if m := head.FindStringSubmatch(l); m != nil {
-			if atoi(m[1]) > 12 {
-				break
-			}
-			if atoi(m[2]) > 12 {
-				monthFirst = true
-				break
+	monthFirst := order == "mdy"
+	if order != "auto" && order != "dmy" && order != "mdy" {
+		return nil, errors.New("Choose a valid date format.")
+	}
+	if order == "auto" {
+		for _, l := range lines {
+			if m := head.FindStringSubmatch(l); m != nil {
+				if atoi(m[1]) > 12 {
+					break
+				}
+				if atoi(m[2]) > 12 {
+					monthFirst = true
+					break
+				}
 			}
 		}
 	}
@@ -58,13 +70,22 @@ func Parse(raw string) ([]Message, error) {
 		if year < 100 {
 			year += 2000
 		}
+		minute := atoi(m[5])
 		if m[6] != "" {
+			if hour < 1 || hour > 12 || minute > 59 {
+				continue
+			}
 			hour %= 12
 			if strings.EqualFold(m[6], "p") {
 				hour += 12
 			}
+		} else if hour > 23 || minute > 59 {
+			continue
 		}
-		at := time.Date(year, time.Month(month), day, hour, atoi(m[5]), 0, 0, time.UTC)
+		at := time.Date(year, time.Month(month), day, hour, minute, 0, 0, time.UTC)
+		if at.Year() != year || int(at.Month()) != month || at.Day() != day {
+			continue
+		}
 		out = append(out, Message{at, sender, text})
 	}
 	if len(out) == 0 {

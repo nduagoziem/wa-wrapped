@@ -12,6 +12,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path"
 	"strings"
 	"time"
 )
@@ -43,27 +44,43 @@ func unpack(b []byte) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if b, err = readCapped(z); err != nil {
+		unpacked, err := readCapped(z)
+		closeErr := z.Close()
+		if err != nil {
 			return "", err
 		}
+		if closeErr != nil {
+			return "", closeErr
+		}
+		b = unpacked
 	}
 	if bytes.HasPrefix(b, []byte("PK")) {
 		z, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
 		if err != nil {
 			return "", err
 		}
+		var chat *zip.File
 		for _, f := range z.File {
-			if strings.HasSuffix(f.Name, ".txt") {
-				r, err := f.Open()
-				if err != nil {
-					return "", err
-				}
-				defer r.Close()
-				t, err := readCapped(r)
-				return string(t), err
+			if strings.EqualFold(path.Ext(f.Name), ".txt") && (chat == nil || f.UncompressedSize64 > chat.UncompressedSize64) {
+				chat = f
 			}
 		}
-		return "", errors.New("There is no .txt chat inside that zip.")
+		if chat == nil {
+			return "", errors.New("There is no .txt chat inside that zip.")
+		}
+		r, err := chat.Open()
+		if err != nil {
+			return "", err
+		}
+		t, err := readCapped(r)
+		closeErr := r.Close()
+		if err != nil {
+			return "", err
+		}
+		if closeErr != nil {
+			return "", closeErr
+		}
+		return string(t), nil
 	}
 	return string(b), nil
 }
@@ -78,6 +95,7 @@ func analyze(w http.ResponseWriter, r *http.Request) (*Wrapped, error) {
 	if err != nil {
 		return nil, errors.New("Choose a chat file first.")
 	}
+	defer f.Close()
 	b, err := io.ReadAll(f)
 	if err != nil {
 		return nil, err
@@ -86,7 +104,11 @@ func analyze(w http.ResponseWriter, r *http.Request) (*Wrapped, error) {
 	if err != nil {
 		return nil, err
 	}
-	msgs, err := Parse(text)
+	order := r.FormValue("date_order")
+	if order == "" {
+		order = "auto"
+	}
+	msgs, err := ParseWithDateOrder(text, order)
 	if err != nil {
 		return nil, err
 	}
@@ -116,7 +138,12 @@ func routes() http.Handler {
 		}
 		pages.ExecuteTemplate(w, "result.html", res)
 	})
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+		w.Header().Set("Referrer-Policy", "same-origin")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		mux.ServeHTTP(w, r)
+	})
 }
 
 func main() {
@@ -124,6 +151,13 @@ func main() {
 	if port == "" {
 		port = "8080"
 	}
-	s := &http.Server{Addr: os.Getenv("HOST") + ":" + port, Handler: routes(), ReadTimeout: time.Minute, WriteTimeout: time.Minute}
+	s := &http.Server{
+		Addr:              os.Getenv("HOST") + ":" + port,
+		Handler:           routes(),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       time.Minute,
+		WriteTimeout:      time.Minute,
+		IdleTimeout:       90 * time.Second,
+	}
 	log.Fatal(s.ListenAndServe())
 }

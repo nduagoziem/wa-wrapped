@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -17,20 +18,27 @@ type Person struct {
 	Share                                                      int
 	Reply                                                      string
 	Emojis                                                     []Count
+	SignatureEmoji                                             Count
 	replies                                                    []time.Duration
 }
 
 type Count struct {
 	Key string
 	N   int
+	By  string
 }
 
 type Wrapped struct {
-	People                                  [2]*Person
-	Messages, Words, Media, Streak, BusyN   int
-	BusyDay, Month, Hour, Silence, From, To string
-	TopWords, TopEmojis                     []Count
-	Summary                                 []string
+	People                                 [2]*Person
+	Messages, Words, Media, BusyN          int
+	ExchangeMessages                       int
+	BusyDay, BusyWeekday, Month, Hour      string
+	From, To, FirstMessage                 string
+	LastMessage, Anniversary, ExchangeSpan string
+	ExchangePeople                         string
+	ChatStatus, ChatStory                  string
+	TopWords, TopEmojis                    []Count
+	Summary                                []string
 }
 
 var stop = map[string]bool{}
@@ -47,10 +55,12 @@ func Analyze(msgs []Message) (*Wrapped, error) {
 	people := map[string]*Person{}
 	words, emojis, days, months := map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}
 	mine := map[string]map[string]int{}
+	wordMine := map[string]map[string]int{}
+	weekdays := map[string]int{}
 	var hours [24]int
-	var silence time.Duration
-	var lastDay time.Time
-	run := 0
+	conversationStart := 0
+	conversationPeople := map[string]bool{}
+	bestExchangeDuration := time.Duration(0)
 
 	for i, m := range msgs {
 		p := people[m.Sender]
@@ -68,7 +78,11 @@ func Analyze(msgs []Message) (*Wrapped, error) {
 			p.Starts++
 		} else {
 			prev, gap := msgs[i-1], m.At.Sub(msgs[i-1].At)
-			silence = max(silence, gap)
+			if gap >= quiet {
+				updateExchange(w, msgs[conversationStart:i], conversationPeople, &bestExchangeDuration)
+				conversationStart = i
+				conversationPeople = map[string]bool{}
+			}
 			switch {
 			case gap >= quiet:
 				p.Starts++
@@ -78,22 +92,15 @@ func Analyze(msgs []Message) (*Wrapped, error) {
 				p.Doubles++
 			}
 		}
-		day := m.At.Truncate(24 * time.Hour)
-		if !day.Equal(lastDay) {
-			if day.Sub(lastDay) == 24*time.Hour {
-				run++
-			} else {
-				run = 1
-			}
-			w.Streak, lastDay = max(w.Streak, run), day
-		}
+		conversationPeople[m.Sender] = true
 		days[m.At.Format("2 January 2006")]++
 		months[m.At.Format("January 2006")]++
+		weekdays[m.At.Weekday().String()]++
 		hours[m.At.Hour()]++
 
 		text := strings.TrimSpace(strings.ReplaceAll(m.Text, "<This message was edited>", ""))
 		low := strings.ToLower(text)
-		if isMedia(low) {
+		if category := mediaCategory(low); category != "" {
 			p.Media++
 			continue
 		}
@@ -116,6 +123,10 @@ func Analyze(msgs []Message) (*Wrapped, error) {
 			laughed = laughed || strings.HasPrefix(f, "lol") || strings.HasPrefix(f, "lmao") || strings.Contains(f, "haha") || f == "kmk"
 			if !stop[f] && len([]rune(f)) > 1 {
 				words[f]++
+				if wordMine[f] == nil {
+					wordMine[f] = map[string]int{}
+				}
+				wordMine[f][m.Sender]++
 			}
 		}
 		if laughed || strings.ContainsAny(text, "😂🤣") {
@@ -126,6 +137,7 @@ func Analyze(msgs []Message) (*Wrapped, error) {
 			mine[m.Sender][e]++
 		}
 	}
+	updateExchange(w, msgs[conversationStart:], conversationPeople, &bestExchangeDuration)
 	if len(people) != 2 {
 		return nil, errors.New("Only one person has messages here. Upload a chat between two people.")
 	}
@@ -135,6 +147,9 @@ func Analyze(msgs []Message) (*Wrapped, error) {
 		w.Words += p.Words
 		w.Media += p.Media
 		p.Emojis = top(mine[p.Name], 3)
+		if len(p.Emojis) > 0 {
+			p.SignatureEmoji = p.Emojis[0]
+		}
 		p.Reply = "no replies yet"
 		if len(p.replies) > 0 {
 			p.Reply = span(median(p.replies))
@@ -144,6 +159,7 @@ func Analyze(msgs []Message) (*Wrapped, error) {
 	w.People[1].Share = 100 - w.People[0].Share
 	busy := top(days, 1)[0]
 	w.BusyDay, w.BusyN = busy.Key, busy.N
+	w.BusyWeekday = topWeekdays(weekdays)[0].Key
 	w.Month = top(months, 1)[0].Key
 	best := 0
 	for h, n := range hours {
@@ -152,15 +168,22 @@ func Analyze(msgs []Message) (*Wrapped, error) {
 		}
 	}
 	w.Hour = time.Date(2000, 1, 1, best, 0, 0, 0, time.UTC).Format("3 PM")
-	w.Silence = span(silence)
 	w.From, w.To = msgs[0].At.Format("Jan 2006"), msgs[len(msgs)-1].At.Format("Jan 2006")
+	w.FirstMessage = msgs[0].At.Format("2 January 2006, 3:04 PM")
+	w.LastMessage = msgs[len(msgs)-1].At.Format("2 January 2006, 3:04 PM")
+	w.Anniversary = msgs[0].At.Format("2 January")
+	w.ExchangeSpan = span(bestExchangeDuration)
 	w.TopWords, w.TopEmojis = top(words, 5), top(emojis, 5)
-	w.Summary = summarize(w.People[0], w.People[1], hours)
+	for i := range w.TopWords {
+		w.TopWords[i].By = owners(wordMine[w.TopWords[i].Key])
+	}
+	w.Summary = summarize(w.People[0], w.People[1])
+	w.ChatStatus, w.ChatStory = chatStory(w, hours)
 	return w, nil
 }
 
-func summarize(a, b *Person, hours [24]int) []string {
-	total, night, morning := 0, 0, 0
+func chatStory(w *Wrapped, hours [24]int) (string, string) {
+	total, night, morning, laughs, questions := 0, 0, 0, 0, 0
 	for h, n := range hours {
 		total += n
 		if h >= 22 || h < 4 {
@@ -170,13 +193,26 @@ func summarize(a, b *Person, hours [24]int) []string {
 			morning += n
 		}
 	}
-	out := []string{"Your chat runs right through the day."}
-	if night*100 > total*35 {
-		out[0] = "You two are night owls."
-	} else if morning*100 > total*45 {
-		out[0] = "You two do your best talking in the morning."
+	for _, p := range w.People {
+		laughs += p.Laughs
+		questions += p.Questions
 	}
+	switch {
+	case night*100 > total*35:
+		return "The After-Hours Hotline", fmt.Sprintf("%d%% of your messages landed between 10 PM and 4 AM. Your chat's peak hour was %s.", night*100/total, w.Hour)
+	case morning*100 > total*45:
+		return "The Morning Check-In", fmt.Sprintf("%d%% of your messages arrived before noon. Your most active hour was %s.", morning*100/total, w.Hour)
+	case laughs*100 > total*18:
+		return "The Laugh Track", fmt.Sprintf("At least %d messages brought a laugh or a 😂/🤣. The jokes are part of the routine.", laughs)
+	case questions*100 > total*22:
+		return "The Deep-Dive Duo", fmt.Sprintf("You asked %d questions between you. This chat keeps the conversation moving.", questions)
+	default:
+		return "The Daily Debrief", fmt.Sprintf("You kept the conversation going from %s to %s, with %s as your busiest weekday.", w.From, w.To, w.BusyWeekday)
+	}
+}
 
+func summarize(a, b *Person) []string {
+	out := []string{}
 	lead := func(x, y int, yes, even string) {
 		switch {
 		case x*10 > (x+y)*6:
@@ -208,15 +244,81 @@ func summarize(a, b *Person, hours [24]int) []string {
 }
 
 func isMedia(s string) bool {
-	if s == "<media omitted>" || strings.HasSuffix(s, "(file attached)") {
-		return true
-	}
-	for _, k := range []string{"image", "video", "audio", "sticker", "gif", "document", "video note", "contact card"} {
-		if strings.HasSuffix(s, k+" omitted") {
-			return true
+	return mediaCategory(s) != ""
+}
+
+func mediaCategory(s string) string {
+	s = strings.TrimSpace(s)
+	if strings.HasSuffix(s, "(file attached)") {
+		name := strings.TrimSpace(strings.TrimSuffix(s, "(file attached)"))
+		switch strings.ToLower(path.Ext(name)) {
+		case ".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic":
+			return "image"
+		case ".mp4", ".mov", ".avi", ".mkv", ".3gp":
+			return "video"
+		case ".mp3", ".m4a", ".wav", ".ogg", ".opus", ".aac":
+			return "audio"
+		case ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".txt", ".zip":
+			return "document"
+		default:
+			return "other"
 		}
 	}
-	return false
+	if s == "<media omitted>" {
+		return "other"
+	}
+	for _, category := range []string{"image", "video", "audio", "sticker", "gif", "document", "video note", "contact card"} {
+		if strings.HasSuffix(s, category+" omitted") {
+			switch category {
+			case "video note":
+				return "video"
+			case "contact card":
+				return "other"
+			default:
+				return category
+			}
+		}
+	}
+	return ""
+}
+
+func updateExchange(w *Wrapped, msgs []Message, people map[string]bool, best *time.Duration) {
+	if len(people) < 2 || len(msgs) == 0 {
+		return
+	}
+	duration := msgs[len(msgs)-1].At.Sub(msgs[0].At)
+	if len(msgs) > w.ExchangeMessages || len(msgs) == w.ExchangeMessages && duration > *best {
+		w.ExchangeMessages = len(msgs)
+		*best = duration
+		names := make([]string, 0, 2)
+		seen := map[string]bool{}
+		for _, m := range msgs {
+			if !seen[m.Sender] {
+				seen[m.Sender] = true
+				names = append(names, m.Sender)
+			}
+		}
+		w.ExchangePeople = strings.Join(names, " ↔ ")
+	}
+}
+
+func topWeekdays(m map[string]int) []Count {
+	order := []string{"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"}
+	var c []Count
+	for _, day := range order {
+		c = append(c, Count{Key: day, N: m[day]})
+	}
+	rank := map[string]int{}
+	for i, day := range order {
+		rank[day] = i
+	}
+	slices.SortFunc(c, func(a, b Count) int {
+		if a.N != b.N {
+			return b.N - a.N
+		}
+		return rank[a.Key] - rank[b.Key]
+	})
+	return c
 }
 
 // splitEmojis keeps skin tones, joined emojis and flags in one piece.
@@ -225,21 +327,26 @@ func splitEmojis(s string) (out []string) {
 	flag := func(c rune) bool { return c >= 0x1F1E6 && c <= 0x1F1FF }
 	for i := 0; i < len(r); i++ {
 		c := r[i]
-		if !(c >= 0x1F000 && c <= 0x1FAFF || c >= 0x2600 && c <= 0x27BF || c == 0x2B50) {
+		if (c == '#' || c == '*' || c >= '0' && c <= '9') && i+1 < len(r) {
+			j := i + 1
+			if r[j] == 0xFE0F {
+				j++
+			}
+			if j < len(r) && r[j] == 0x20E3 {
+				out = append(out, string(r[i:j+1]))
+				i = j
+				continue
+			}
+		}
+		if !isEmojiBase(c) {
 			continue
 		}
-		j := i + 1
+		j := consumeEmojiModifiers(r, i+1)
 		if flag(c) && j < len(r) && flag(r[j]) {
 			j++
 		}
-		for j < len(r) {
-			if r[j] == 0xFE0F || r[j] >= 0x1F3FB && r[j] <= 0x1F3FF || r[j] >= 0xE0020 && r[j] <= 0xE007F {
-				j++
-			} else if r[j] == 0x200D && j+1 < len(r) {
-				j += 2
-			} else {
-				break
-			}
+		for j+1 < len(r) && r[j] == 0x200D && isEmojiBase(r[j+1]) {
+			j = consumeEmojiModifiers(r, j+2)
 		}
 		out = append(out, string(r[i:j]))
 		i = j - 1
@@ -247,10 +354,27 @@ func splitEmojis(s string) (out []string) {
 	return out
 }
 
+func isEmojiBase(c rune) bool {
+	return c >= 0x1F000 && c <= 0x1FAFF ||
+		c >= 0x2600 && c <= 0x27BF ||
+		c >= 0x2300 && c <= 0x23FF ||
+		c >= 0x2B00 && c <= 0x2BFF ||
+		c == 0x00A9 || c == 0x00AE || c == 0x203C || c == 0x2049 ||
+		c == 0x2122 || c == 0x2139 || c == 0x3030 || c == 0x303D ||
+		c == 0x3297 || c == 0x3299
+}
+
+func consumeEmojiModifiers(r []rune, j int) int {
+	for j < len(r) && (r[j] == 0xFE0F || r[j] >= 0x1F3FB && r[j] <= 0x1F3FF || r[j] >= 0xE0020 && r[j] <= 0xE007F) {
+		j++
+	}
+	return j
+}
+
 func top(m map[string]int, n int) []Count {
 	var c []Count
 	for k, v := range m {
-		c = append(c, Count{k, v})
+		c = append(c, Count{Key: k, N: v})
 	}
 	slices.SortFunc(c, func(a, b Count) int {
 		if a.N != b.N {
@@ -261,6 +385,26 @@ func top(m map[string]int, n int) []Count {
 	return c[:min(n, len(c))]
 }
 
+// owners reports the person or people who used a word most often.
+func owners(m map[string]int) string {
+	if len(m) == 0 {
+		return ""
+	}
+	c := top(m, len(m))
+	best := c[0].N
+	names := []string{c[0].Key}
+	for _, person := range c[1:] {
+		if person.N != best {
+			break
+		}
+		names = append(names, person.Key)
+	}
+	if len(names) == 1 {
+		return fmt.Sprintf("%s (%d)", names[0], best)
+	}
+	return fmt.Sprintf("%s (%d each)", strings.Join(names, " & "), best)
+}
+
 func median(d []time.Duration) time.Duration {
 	s := slices.Clone(d)
 	slices.Sort(s)
@@ -268,14 +412,24 @@ func median(d []time.Duration) time.Duration {
 }
 
 func span(d time.Duration) string {
-	n, unit := int(d/(24*time.Hour)), "day"
 	if d < time.Minute {
 		return "under a minute"
-	} else if d < time.Hour {
-		n, unit = int(d/time.Minute), "minute"
-	} else if d < 48*time.Hour {
-		n, unit = int(d/time.Hour), "hour"
 	}
+	if d < time.Hour {
+		return quantity(int(d/time.Minute), "minute")
+	}
+	if d < 24*time.Hour {
+		return quantity(int(d/time.Hour), "hour")
+	}
+	days := int(d / (24 * time.Hour))
+	hours := int(d/time.Hour) % 24
+	if hours == 0 {
+		return quantity(days, "day")
+	}
+	return quantity(days, "day") + " " + quantity(hours, "hour")
+}
+
+func quantity(n int, unit string) string {
 	if n != 1 {
 		unit += "s"
 	}

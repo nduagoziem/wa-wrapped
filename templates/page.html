@@ -9,17 +9,28 @@
 <script src="/static/app.js" defer></script>
 </head>
 <body>
+<audio id="wrapped-music" autoplay loop preload="auto">
+  <source src="/static/audio/memories.mp3" type="audio/mpeg">
+</audio>
+<button id="music-toggle" class="music-control" type="button" aria-pressed="false">Play background music</button>
 <main id="out">
   <section class="slide plum">
     <h1>Your chat, wrapped</h1>
     <p>See how you and one other person really talk.</p>
     <form hx-post="/wrapped" hx-encoding="multipart/form-data" enctype="multipart/form-data" hx-trigger="ready" hx-target="#out">
       <label class="button">Choose chat file
-        <input type="file" name="chat" accept=".txt,.zip">
+        <input type="file" name="chat" accept=".txt,.zip,.gz">
+      </label>
+      <label class="select-label">Date format in the export
+        <select name="date_order">
+          <option value="auto">Detect automatically</option>
+          <option value="dmy">Day / month / year</option>
+          <option value="mdy">Month / day / year</option>
+        </select>
       </label>
     </form>
     <p id="status" role="status"></p>
-    <p class="small">In WhatsApp, open the chat, tap Export chat and pick Without media. Your chat is read in memory and never saved in our database.</p>
+    <p class="small">In WhatsApp, open the chat, tap Export chat and pick Without media. Your chat is processed in memory and is not stored by this app. If every date is ambiguous (for example 03/04/2026), choose its format above.</p>
   </section>
 </main>
 </body>

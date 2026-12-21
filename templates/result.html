@@ -1,12 +1,13 @@
 {{define "error"}}<section class="slide plum"><h2>{{.}}</h2><a class="button" href="/">Try another file</a></section>{{end}}
 {{$a := index .People 0}}{{$b := index .People 1}}
 <section class="slide plum"><h2>{{$a.Name}} and {{$b.Name}}</h2><p>{{.From}} to {{.To}}. Scroll down.</p></section>
+<section class="slide plum"><p>Your chat began on</p><h2>{{.Anniversary}}</h2><p>First message: {{.FirstMessage}}</p><p>Most recent message: {{.LastMessage}}</p><p class="small">Your chat anniversary is {{.Anniversary}}, based on the earliest message in this export.</p></section>
 <section class="slide gold"><p>You sent each other</p><strong>{{.Messages}}</strong><h2>messages</h2><p>{{.Words}} words and {{.Media}} media files</p></section>
 <section class="slide pink"><h2>Who talks most</h2>{{range .People}}<div class="bar" style="width:{{.Share}}%"></div><p>{{.Name}}: {{.Share}}% ({{.Messages}})</p>{{end}}</section>
-<section class="slide teal"><p>Your biggest day</p><h2>{{.BusyDay}}</h2><p>{{.BusyN}} messages. Your top month was {{.Month}}, and your favourite hour starts at {{.Hour}}.</p></section>
-<section class="slide gold"><p>Longest streak, in days</p><strong>{{.Streak}}</strong><p>Longest silence: {{.Silence}}</p></section>
-<section class="slide plum"><h2>Your emojis</h2><p class="big">{{range .TopEmojis}}{{.Key}} {{else}}None at all.{{end}}</p>{{range .People}}<p>{{.Name}}: {{range .Emojis}}{{.Key}} {{else}}none{{end}}</p>{{end}}</section>
-<section class="slide pink"><h2>Your words</h2><ol>{{range .TopWords}}<li>{{.Key}} <span>{{.N}}</span></li>{{end}}</ol></section>
+<section class="slide teal"><p>Your biggest day</p><h2>{{.BusyDay}}</h2><p>{{.BusyN}} messages. You chat most on {{.BusyWeekday}}. Your top month was {{.Month}}, and your favourite hour starts at {{.Hour}}.</p></section>
+<section class="slide plum"><h2>Your signature emojis</h2>{{range .People}}<p>{{if .SignatureEmoji.Key}}<span class="big">{{.SignatureEmoji.Key}}</span> {{.Name}}’s top emoji · {{.SignatureEmoji.N}} uses{{else}}{{.Name}} has no emojis in this chat{{end}}</p>{{end}}<p>Most-used overall: {{range .TopEmojis}}{{.Key}} {{else}}None at all.{{end}}</p></section>
+<section class="slide pink"><h2>Your most-used words</h2><ol>{{range .TopWords}}<li>{{.Key}} <span>{{.N}} total · used most by {{.By}}</span></li>{{else}}<li>No notable words yet.</li>{{end}}</ol></section>
 <section class="slide teal"><h2>Starting and replying</h2>{{range .People}}<p><b>{{.Name}}</b><br>Started {{.Starts}} conversations<br>Typical reply: {{.Reply}}</p>{{end}}</section>
-<section class="slide plum"><h2>How you two chat</h2>{{range .Summary}}<p class="bubble">{{.}}</p>{{end}}</section>
-<section class="slide gold" id="card" data-names="{{$a.Name}} and {{$b.Name}}" data-messages="{{.Messages}}" data-streak="{{.Streak}}" data-day="{{.BusyDay}}"><h2>Keep it</h2><button class="button" type="button">Save share image</button><a href="/">Wrap another chat</a></section>
+<section class="slide gold"><p>Your longest back-and-forth</p><strong>{{.ExchangeMessages}}</strong><h2>messages in one conversation</h2><p>{{.ExchangePeople}} · {{.ExchangeSpan}}</p></section>
+<section class="slide plum"><p>How you two chat</p><h2>{{.ChatStatus}}</h2><p>{{.ChatStory}}</p><h3>Your receipts</h3><p class="bubble">{{.Messages}} messages · most active {{.BusyWeekday}} · typical replies {{$a.Reply}} and {{$b.Reply}}</p>{{range .Summary}}<p class="bubble">{{.}}</p>{{end}}</section>
+<section class="slide gold" id="card" data-names="{{$a.Name}} and {{$b.Name}}" data-messages="{{.Messages}}" data-day="{{.BusyDay}}" data-anniversary="{{.Anniversary}}"><h2>Keep it</h2><button class="button" type="button">Save share image</button><a href="/">Wrap another chat</a></section>
