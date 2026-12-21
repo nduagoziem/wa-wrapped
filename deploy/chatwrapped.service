@@ -1,0 +1,13 @@
+[Unit]
+Description=Chat Wrapped
+After=network.target
+
+[Service]
+ExecStart=/opt/chatwrapped/chatwrapped
+Environment=HOST=127.0.0.1 PORT=8080 GOMEMLIMIT=600MiB
+DynamicUser=yes
+MemoryMax=800M
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

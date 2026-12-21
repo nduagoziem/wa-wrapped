@@ -1,0 +1,23 @@
+:root { --plum:#2b1238; --gold:#ffc234; --pink:#ff7aa2; --teal:#0b6e69; --paper:#fffaf0 }
+* { box-sizing: border-box }
+body { margin: 0; font-family: "Trebuchet MS", "Segoe UI", system-ui, sans-serif; font-size: 1.15rem; line-height: 1.5; background: var(--plum) }
+main { height: 100vh; height: 100dvh; overflow-y: auto; scroll-snap-type: y mandatory }
+.slide { min-height: 100%; scroll-snap-align: start; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; padding: 2rem max(1.5rem, calc(50% - 17rem)); overflow-wrap: anywhere }
+.plum { background: var(--plum); color: var(--paper) }
+.teal { background: var(--teal); color: var(--paper) }
+.gold { background: var(--gold); color: var(--plum) }
+.pink { background: var(--pink); color: var(--plum) }
+h1, h2 { line-height: 1.05; margin: .3em 0; letter-spacing: -.02em }
+h1 { font-size: clamp(3rem, 12vw, 5rem) }
+h2 { font-size: clamp(2rem, 8vw, 3.2rem) }
+strong { font-size: clamp(5rem, 28vw, 11rem); line-height: 1; letter-spacing: -.05em }
+.big { font-size: 3rem; margin: 0 }
+.small { font-size: .9rem; max-width: 30rem }
+.bar { height: 2.5rem; background: var(--plum); border-radius: 0 2rem 2rem 0; min-width: 1rem }
+.bubble { background: var(--paper); color: var(--plum); padding: .5rem .9rem; border-radius: 1rem 1rem 1rem .2rem; margin: .3rem 0 }
+.button { display: inline-block; background: var(--paper); color: var(--plum); border: 2px solid var(--plum); padding: .8rem 1.4rem; border-radius: 3rem; font: bold 1.1rem inherit; font-family: inherit; cursor: pointer; margin: .5rem 0 }
+.button:focus-within, .button:focus-visible { outline: 3px solid var(--pink); outline-offset: 3px }
+input[type=file] { position: absolute; opacity: 0; width: 1px; height: 1px }
+a { color: inherit }
+li { font-size: 1.8rem }
+li span { font-size: 1rem }

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wa-Wrapped</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/htmx.min.js" defer></script>
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<main id="out">
+  <section class="slide plum">
+    <h1>Your chat, wrapped</h1>
+    <p>See how you and one other person really talk.</p>
+    <form hx-post="/wrapped" hx-encoding="multipart/form-data" enctype="multipart/form-data" hx-trigger="ready" hx-target="#out">
+      <label class="button">Choose chat file
+        <input type="file" name="chat" accept=".txt,.zip">
+      </label>
+    </form>
+    <p id="status" role="status"></p>
+    <p class="small">In WhatsApp, open the chat, tap Export chat and pick Without media. Your chat is read in memory and never saved in our database.</p>
+  </section>
+</main>
+</body>
+</html>
