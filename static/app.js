@@ -1,6 +1,7 @@
 // Keep the player outside the HTMX target so audio continues between slides.
 const music = document.getElementById('wrapped-music');
 const musicButton = document.getElementById('music-toggle');
+const musicChange = document.getElementById('music-change');
 const tracks = [
   '/static/audio/memories.mp3',
   '/static/audio/another-love.mp3',
@@ -51,6 +52,12 @@ musicButton.addEventListener('click', async () => {
     musicButton.textContent = 'Play music';
     musicButton.setAttribute('aria-pressed', 'false');
   }
+});
+
+// Switch to a different song at random and play it.
+musicChange.addEventListener('click', async () => {
+  pickTrack();
+  await startMusic();
 });
 
 music.addEventListener('pause', () => {
