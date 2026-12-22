@@ -1,7 +1,21 @@
 // Keep the player outside the HTMX target so audio continues between slides.
 const music = document.getElementById('wrapped-music');
 const musicButton = document.getElementById('music-toggle');
+const tracks = [
+  '/static/audio/memories.mp3',
+  '/static/audio/another-love.mp3',
+  '/static/audio/friends-forever.mp3',
+];
+let currentTrack = -1;
 let musicStarted = false;
+const pickTrack = () => {
+  let next = Math.floor(Math.random() * tracks.length);
+  if (tracks.length > 1 && next === currentTrack) {
+    next = (next + 1 + Math.floor(Math.random() * (tracks.length - 1))) % tracks.length;
+  }
+  currentTrack = next;
+  music.src = tracks[next];
+};
 const resumeOnGesture = () => {
   if (!musicStarted) startMusic();
 };
@@ -11,6 +25,7 @@ const stopRetrying = () => {
   document.removeEventListener('change', resumeOnGesture);
 };
 const startMusic = async () => {
+  if (!music.getAttribute('src')) pickTrack();
   try {
     await music.play();
     musicStarted = true;
@@ -28,7 +43,8 @@ document.addEventListener('keydown', resumeOnGesture);
 document.addEventListener('change', resumeOnGesture);
 
 musicButton.addEventListener('click', async () => {
-  if (music.paused) {
+  if (music.paused || music.ended) {
+    if (music.ended) pickTrack();
     await startMusic();
   } else {
     music.pause();
@@ -41,6 +57,12 @@ music.addEventListener('pause', () => {
   musicStarted = false;
   musicButton.textContent = 'Play music';
   musicButton.setAttribute('aria-pressed', 'false');
+});
+
+// When one song ends, pick a different one at random and keep playing.
+music.addEventListener('ended', () => {
+  pickTrack();
+  startMusic();
 });
 
 // Gzip the chosen file, then let HTMX upload it. Starting music here uses
@@ -70,18 +92,11 @@ document.addEventListener('change', async (e) => {
   }
 });
 
-// Privacy mode blurs names and chat snippets.
-const privacyButton = document.getElementById('privacy-toggle');
-const showPrivacyButton = () => {
-  if (document.getElementById('card')) privacyButton.hidden = false;
+// htmx 4 uses namespaced event names; listen to the old names too.
+const onAfterSwap = (fn) => {
+  document.body.addEventListener('htmx:after:swap', fn);
+  document.body.addEventListener('htmx:afterSwap', fn);
 };
-document.body.addEventListener('htmx:afterSwap', showPrivacyButton);
-showPrivacyButton();
-privacyButton.addEventListener('click', () => {
-  const on = document.body.classList.toggle('privacy');
-  privacyButton.setAttribute('aria-pressed', String(on));
-  privacyButton.textContent = on ? 'Privacy on' : 'Privacy mode';
-});
 
 // Animated number counters, started when a count scrolls into view.
 const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -115,7 +130,63 @@ const watchCounters = () => {
     else runCounter(el);
   });
 };
-document.body.addEventListener('htmx:afterSwap', watchCounters);
+onAfterSwap(watchCounters);
+
+// Add a down arrow button to every slide except the last one.
+const addSlideArrows = () => {
+  const out = document.getElementById('out');
+  if (!out) return;
+  const slides = Array.from(out.querySelectorAll('.slide'));
+  slides.forEach((slide, i) => {
+    if (i === slides.length - 1 || slide.querySelector('.slide-down')) return;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'slide-down';
+    button.setAttribute('aria-label', 'Next slide');
+    const chevron = document.createElement('span');
+    chevron.setAttribute('aria-hidden', 'true');
+    button.appendChild(chevron);
+    button.addEventListener('click', () => {
+      const next = slide.nextElementSibling;
+      if (!next) return;
+      next.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
+    });
+    slide.appendChild(button);
+  });
+};
+onAfterSwap(addSlideArrows);
+
+// First-slide PowerPoint-style entrance and confetti when results open.
+const pptTransitions = ['pp-fly', 'pp-zoom', 'pp-drop', 'pp-spin', 'pp-wipe', 'pp-split'];
+const celebrate = () => {
+  if (!document.getElementById('card')) return;
+  const out = document.getElementById('out');
+  const first = out && out.querySelector('.slide');
+  if (!out || !first) return;
+  out.scrollTop = 0;
+  if (reduceMotion) return;
+  first.classList.remove(...pptTransitions);
+  first.classList.add(pptTransitions[Math.floor(Math.random() * pptTransitions.length)]);
+  const wrap = document.createElement('div');
+  wrap.className = 'confetti';
+  wrap.setAttribute('aria-hidden', 'true');
+  const colors = ['#a78bfa', '#f472b6', '#fbbf24', '#34d399', '#60a5fa', '#ffffff'];
+  for (let i = 0; i < 70; i++) {
+    const piece = document.createElement('i');
+    piece.style.left = `${Math.random() * 100}vw`;
+    piece.style.background = colors[i % colors.length];
+    piece.style.width = `${5 + Math.random() * 6}px`;
+    piece.style.height = `${9 + Math.random() * 10}px`;
+    piece.style.animationDelay = `${Math.random() * 0.6}s`;
+    piece.style.animationDuration = `${1.9 + Math.random() * 1.3}s`;
+    piece.style.setProperty('--drift', `${Math.random() * 180 - 90}px`);
+    piece.style.setProperty('--spin', `${Math.random() * 720 - 360}deg`);
+    wrap.appendChild(piece);
+  }
+  document.body.appendChild(wrap);
+  setTimeout(() => wrap.remove(), 4300);
+};
+onAfterSwap(celebrate);
 
 // Draw the share image on a canvas and download it.
 document.addEventListener('click', (e) => {

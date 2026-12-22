@@ -14,6 +14,11 @@ type Message struct {
 	Text   string
 }
 
+// ChatInfo holds facts about the chat that are not messages.
+type ChatInfo struct {
+	Disappearing bool // the chat had disappearing messages turned on
+}
+
 // Matches both "12/03/2026, 14:05 - Ada: hi" and "[12/03/2026, 2:05:09 PM] Ada: hi".
 var head = regexp.MustCompile(`^\[?(\d{1,2})[/.](\d{1,2})[/.](\d{2,4}),? (\d{1,2})[:.](\d{2})(?:[:.]\d{2})?(?: ?([APap])\.? ?[Mm]\.?)?(?:\]| -) (.*)$`)
 
@@ -23,16 +28,28 @@ func Parse(raw string) ([]Message, error) {
 	return ParseWithDateOrder(raw, "auto")
 }
 
+// ParseChat parses a WhatsApp export and reports chat details such as
+// disappearing messages. The date order is detected automatically.
+func ParseChat(raw string) ([]Message, ChatInfo, error) {
+	return parseWithDateOrder(raw, "auto")
+}
+
 // ParseWithDateOrder parses a WhatsApp export. order is auto, dmy, or mdy.
 // An explicit order is useful for exports whose every date is ambiguous (for
 // example, a short chat exported in the first twelve days of each month).
 func ParseWithDateOrder(raw, order string) ([]Message, error) {
+	msgs, _, err := parseWithDateOrder(raw, order)
+	return msgs, err
+}
+
+func parseWithDateOrder(raw, order string) ([]Message, ChatInfo, error) {
 	lines := strings.Split(clean.Replace(raw), "\n")
+	info := ChatInfo{}
 
 	// A number above 12 reveals the date order. Day-first is the fallback.
 	monthFirst := order == "mdy"
 	if order != "auto" && order != "dmy" && order != "mdy" {
-		return nil, errors.New("Choose a valid date format.")
+		return nil, info, errors.New("Choose a valid date format.")
 	}
 	if order == "auto" {
 		for _, l := range lines {
@@ -59,6 +76,13 @@ func ParseWithDateOrder(raw, order string) ([]Message, error) {
 			continue
 		}
 		sender, text, ok := strings.Cut(m[7], ": ")
+		if !ok {
+			// System notice, such as a disappearing messages change.
+			low := strings.ToLower(m[7])
+			if strings.Contains(low, "disappearing message") || strings.Contains(low, "disappear") {
+				info.Disappearing = true
+			}
+		}
 		open = ok && !strings.Contains(text, "end-to-end encrypted")
 		if !open {
 			continue // system notice
@@ -89,9 +113,12 @@ func ParseWithDateOrder(raw, order string) ([]Message, error) {
 		out = append(out, Message{at, sender, text})
 	}
 	if len(out) == 0 {
-		return nil, errors.New("No messages found. Upload the .txt or .zip made by WhatsApp's Export chat.")
+		if info.Disappearing || strings.Contains(strings.ToLower(raw), "disappearing message") {
+			return nil, info, errors.New("Poof! Your messages vanished. Disappearing messages was on, so this export came back empty. Switch it off in the chat settings, export again, and let your memories stay.")
+		}
+		return nil, info, errors.New("No messages found. Upload the .txt or .zip made by WhatsApp's Export chat.")
 	}
-	return out, nil
+	return out, info, nil
 }
 
 func atoi(s string) int { n, _ := strconv.Atoi(s); return n }

@@ -4,14 +4,19 @@
   <p class="eyebrow">Chat Wrapped</p>
   <h1 class="gradient pname">{{$a.Name}} &amp; {{$b.Name}}</h1>
   <p>{{.From}} to {{.To}}</p>
-  <div class="scroll-hint" aria-hidden="true"><span>Swipe up</span><i></i></div>
 </section>
 <section class="slide teal">
   <p class="eyebrow">Your chat anniversary</p>
   <h2>{{.Anniversary}}</h2>
-  <div class="card stats">
-    <div><span>First message</span><b>{{.FirstMessage}}</b></div>
-    <div><span>Most recent</span><b>{{.LastMessage}}</b></div>
+  <div class="card">
+    <span class="card-title">First message</span>
+    <p class="meta">{{.FirstMessage}} · <b class="pname">{{.FirstSender}}</b></p>
+    <p class="bubble">“{{.FirstText}}”</p>
+  </div>
+  <div class="card">
+    <span class="card-title">Most recent message</span>
+    <p class="meta">{{.LastMessage}} · <b class="pname">{{.LastSender}}</b></p>
+    <p class="bubble">“{{.LastText}}”</p>
   </div>
   <p class="small">Your chat anniversary is {{.Anniversary}}, based on the earliest message in this export.</p>
 </section>
@@ -94,7 +99,36 @@
     </div>
   {{end}}
   </div>
-  <p class="pills">Most-used overall: {{range .TopEmojis}}<span class="pill">{{.Key}}</span>{{else}}None at all.{{end}}</p>
+  {{if .EmojiWar}}
+  <div class="card war">
+    <span class="card-title">Emoji war</span>
+    <div class="war-grid">
+      <div class="war-side">
+        {{if .EmojiWar.AEmoji}}<span class="big">{{.EmojiWar.AEmoji}}</span>{{else}}<span class="big">—</span>{{end}}
+        <b class="pname">{{.EmojiWar.AName}}</b>
+        <span class="meta">{{.EmojiWar.ACount}} uses</span>
+        <p class="pills">{{range .EmojiWar.ATop}}<span class="pill">{{.Key}} {{.N}}</span>{{end}}</p>
+      </div>
+      <span class="war-vs">VS</span>
+      <div class="war-side">
+        {{if .EmojiWar.BEmoji}}<span class="big">{{.EmojiWar.BEmoji}}</span>{{else}}<span class="big">—</span>{{end}}
+        <b class="pname">{{.EmojiWar.BName}}</b>
+        <span class="meta">{{.EmojiWar.BCount}} uses</span>
+        <p class="pills">{{range .EmojiWar.BTop}}<span class="pill">{{.Key}} {{.N}}</span>{{end}}</p>
+      </div>
+    </div>
+    <p class="war-winner"><span class="pill text-pill">{{.EmojiWar.Winner}}</span></p>
+    <p class="small">{{.EmojiWar.Detail}}</p>
+  </div>
+  {{end}}
+  {{if .EmojiRanking}}
+  <div class="card">
+    <span class="card-title">Emoji ranking</span>
+    <div class="barlist emoji-rank">
+    {{range .EmojiRanking}}<div class="brow emoji-row"><span>{{.Key}}</span><div class="track"><div class="bar" style="width:{{.Pct}}%"></div></div><b>{{.N}}</b></div>{{end}}
+    </div>
+  </div>
+  {{else}}<p class="pills">No emojis in this chat yet.</p>{{end}}
   {{if .EmojiMonth}}<p class="small">Emojis peaked in {{.EmojiMonth}}.</p>{{end}}
   {{if .EmojiHeavy}}<p class="bubble">Emoji-heavy message: “{{.EmojiHeavy.Text}}” — {{.EmojiHeavy.Name}}, {{.EmojiHeavy.Count}} emojis</p>{{end}}
 </section>
@@ -161,14 +195,26 @@
   <h2>messages in one conversation</h2>
   <p>{{.ExchangePeople}} · {{.ExchangeSpan}}</p>
 </section>
-<section class="slide plum">
+<section class="slide plum chat-summary">
   <p class="eyebrow">How you two chat</p>
   <h2>{{.ChatStatus}}</h2>
-  <p>{{.ChatStory}}</p>
+  <p class="chat-story">{{.ChatStory}}</p>
   <h3 class="eyebrow">Your receipts</h3>
-  <p class="bubble">{{.Messages}} messages · most active {{.BusyWeekday}} · typical replies {{$a.Reply}} and {{$b.Reply}}</p>
-  {{range .Summary}}<p class="bubble">{{.}}</p>{{end}}
+  {{range .ShortVersion}}<p class="bubble short-version">{{.}}</p>{{end}}
 </section>
+{{if .StickerRanking}}
+<section class="slide gold">
+  <p class="eyebrow">Stickers</p>
+  <h2>Sticker ranking</h2>
+  <div class="card">
+    <span class="card-title">Who uses stickers most</span>
+    <div class="barlist sticker-rank">
+    {{range .StickerRanking}}<div class="brow"><span class="pname">{{.Key}}</span><div class="track"><div class="bar" style="width:{{.Pct}}%"></div></div><b>{{.N}}</b></div>{{end}}
+    </div>
+  </div>
+  <p class="small">Sticker pictures are not shown.</p>
+</section>
+{{end}}
 {{if .Awards}}
 <section class="slide gold">
   <p class="eyebrow">Superlatives</p>

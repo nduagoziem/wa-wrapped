@@ -4,24 +4,32 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
+
+	rake "github.com/afjoseph/rake.go"
+	"github.com/forPelevin/gomoji"
+	"github.com/orsinium-labs/stopwords"
+	"github.com/rivo/uniseg"
 )
 
 const quiet = 6 * time.Hour // a gap this long starts a new conversation
 
 type Person struct {
-	Name                                                                                   string
-	Messages, Words, Media, Starts, Doubles, Laughs, Questions, Characters, Exclaims, Caps int
-	Night, Morning, EmojisN, FirstReplies, LastWords                                       int
-	Share, WordShare, QuestionRate, ExclaimRate, CapsRate                                  int
-	AvgWords                                                                               float64
-	Reply                                                                                  string
-	Emojis                                                                                 []Count
-	SignatureEmoji                                                                         Count
-	replies                                                                                []time.Duration
+	Name                                                                                             string
+	Messages, Words, Media, Stickers, Starts, Doubles, Laughs, Questions, Characters, Exclaims, Caps int
+	Night, Morning, EmojisN, FirstReplies, LastWords                                                 int
+	Share, WordShare, QuestionRate, ExclaimRate, CapsRate                                            int
+	AvgWords                                                                                         float64
+	Reply                                                                                            string
+	Emojis                                                                                           []Count
+	EmojiRank                                                                                        []Count
+	SignatureEmoji                                                                                   Count
+	replies                                                                                          []time.Duration
 }
 
 type Count struct {
@@ -58,6 +66,14 @@ type Award struct {
 	Title, Name, Detail string
 }
 
+type EmojiWar struct {
+	AName, BName   string
+	AEmoji, BEmoji string
+	ACount, BCount int
+	Winner, Detail string
+	ATop, BTop     []Count
+}
+
 type Wrapped struct {
 	People                                     [2]*Person
 	Messages, Words, Media, BusyN              int
@@ -68,6 +84,8 @@ type Wrapped struct {
 	BusyDay, BusyWeekday, Month, Hour, Year    string
 	From, To, FirstMessage                     string
 	LastMessage, Anniversary, ExchangeSpan     string
+	FirstSender, FirstText, LastSender         string
+	LastText                                   string
 	ExchangePeople                             string
 	ChatStatus, ChatStory                      string
 	FastestReply, FastestReplyName             string
@@ -75,15 +93,25 @@ type Wrapped struct {
 	LongestSilence, EmojiMonth                 string
 	Comeback                                   *Comeback
 	EmojiHeavy                                 *EmojiMsg
+	EmojiWar                                   *EmojiWar
 	TopWords, TopEmojis, Phrases, SharedWords  []Count
+	EmojiRanking, StickerRanking               []Bar
 	MonthBars                                  []Bar
 	Hours                                      []HourBar
 	Distinct                                   []DistinctWord
 	Awards                                     []Award
-	Summary                                    []string
+	ShortVersion                               []string
 }
 
 var stop = map[string]bool{}
+
+// Words that come from WhatsApp media placeholders, not from real chat.
+var junkWords = map[string]bool{
+	"omitted": true, "attached": true, "unsupported": true, "media": true,
+	"sticker": true, "vcard": true, "null": true, "deleted": true,
+}
+
+var englishStopwords = sync.OnceValue(func() *stopwords.Stopwords { return stopwords.MustGet("en") })
 
 func init() {
 	for _, w := range strings.Fields("the a an and or but to of in on at is it i you u me my we he she they them this that for with so be am are was were do does did not no yes if as just have has had will can your im its what how when then there dey na e don go get") {
@@ -92,22 +120,31 @@ func init() {
 }
 
 func Analyze(msgs []Message) (*Wrapped, error) {
+	return AnalyzeChat(msgs, ChatInfo{})
+}
+
+// AnalyzeChat builds the wrapped stats and uses chat details such as
+// disappearing messages to pick the longest silence gap.
+func AnalyzeChat(msgs []Message, info ChatInfo) (*Wrapped, error) {
 	slices.SortStableFunc(msgs, func(a, b Message) int { return a.At.Compare(b.At) })
+	en := englishStopwords()
 	w := &Wrapped{}
 	people := map[string]*Person{}
 	words, emojis, days, months, years := map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}
 	mine := map[string]map[string]int{}
 	wordMine := map[string]map[string]int{}
 	activeDays := map[string]bool{}
-	phrases := map[string]int{}
+	cleanedMsgs := [][]string{}
 	emojiMonths := map[string]int{}
 	weekdays := map[string]int{}
 	var hours [24]int
 	conversationStart := 0
 	conversationPeople := map[string]bool{}
 	bestExchangeDuration := time.Duration(0)
-	longestGap := time.Duration(0)
-	comebackIdx := -1
+	var gaps []struct {
+		d   time.Duration
+		idx int
+	}
 	emojiHeavyCount := 0
 	emojiHeavy := &EmojiMsg{}
 
@@ -145,9 +182,11 @@ func Analyze(msgs []Message) (*Wrapped, error) {
 			} else if gap >= 2*time.Minute {
 				p.Doubles++
 			}
-			if gap > longestGap {
-				longestGap = gap
-				comebackIdx = i
+			if gap >= quiet {
+				gaps = append(gaps, struct {
+					d   time.Duration
+					idx int
+				}{gap, i})
 			}
 		}
 		conversationPeople[m.Sender] = true
@@ -162,9 +201,12 @@ func Analyze(msgs []Message) (*Wrapped, error) {
 		low := strings.ToLower(text)
 		if category := mediaCategory(low); category != "" {
 			p.Media++
+			if category == "sticker" {
+				p.Stickers++
+			}
 			continue
 		}
-		if low == "this message was deleted" || low == "you deleted this message" || low == "null" {
+		if placeholderMessage(low) {
 			continue
 		}
 		p.Characters += len([]rune(text))
@@ -190,7 +232,7 @@ func Analyze(msgs []Message) (*Wrapped, error) {
 			tokens = append(tokens, f)
 			p.Words++
 			laughed = laughed || strings.HasPrefix(f, "lol") || strings.HasPrefix(f, "lmao") || strings.Contains(f, "haha") || f == "kmk"
-			if !stop[f] && len([]rune(f)) > 1 {
+			if !stop[f] && !en.Contains(f) && !junkWords[f] && len([]rune(f)) > 1 {
 				words[f]++
 				if wordMine[f] == nil {
 					wordMine[f] = map[string]int{}
@@ -198,19 +240,8 @@ func Analyze(msgs []Message) (*Wrapped, error) {
 				wordMine[f][m.Sender]++
 			}
 		}
-		for _, n := range []int{2, 3} {
-			for j := 0; j+n <= len(tokens); j++ {
-				parts := tokens[j : j+n]
-				meaningful := false
-				for _, t := range parts {
-					if !stop[t] {
-						meaningful = true
-					}
-				}
-				if meaningful {
-					phrases[strings.Join(parts, " ")]++
-				}
-			}
+		if len(tokens) > 0 {
+			cleanedMsgs = append(cleanedMsgs, tokens)
 		}
 		if laughed || strings.ContainsAny(text, "😂🤣") {
 			p.Laughs++
@@ -243,6 +274,7 @@ func Analyze(msgs []Message) (*Wrapped, error) {
 		w.Media += p.Media
 		w.Characters += p.Characters
 		p.Emojis = top(mine[p.Name], 3)
+		p.EmojiRank = top(mine[p.Name], 5)
 		if len(p.Emojis) > 0 {
 			p.SignatureEmoji = p.Emojis[0]
 		}
@@ -280,9 +312,12 @@ func Analyze(msgs []Message) (*Wrapped, error) {
 	}
 	w.Hour = time.Date(2000, 1, 1, best, 0, 0, 0, time.UTC).Format("3 PM")
 	w.From, w.To = msgs[0].At.Format("Jan 2006"), msgs[len(msgs)-1].At.Format("Jan 2006")
-	w.FirstMessage = msgs[0].At.Format("2 January 2006, 3:04 PM")
-	w.LastMessage = msgs[len(msgs)-1].At.Format("2 January 2006, 3:04 PM")
-	w.Anniversary = msgs[0].At.Format("2 January")
+	first, last := msgs[0], msgs[len(msgs)-1]
+	w.FirstMessage = first.At.Format("2 January 2006, 3:04 PM")
+	w.LastMessage = last.At.Format("2 January 2006, 3:04 PM")
+	w.FirstSender, w.FirstText = first.Sender, messageText(first.Text)
+	w.LastSender, w.LastText = last.Sender, messageText(last.Text)
+	w.Anniversary = first.At.Format("2 January")
 	w.ExchangeSpan = span(bestExchangeDuration)
 
 	// Hour-of-day heatmap and busiest-month bars.
@@ -367,6 +402,33 @@ func Analyze(msgs []Message) (*Wrapped, error) {
 		w.FastestReply = span(fastest)
 		w.SlowestReply = span(slowest)
 	}
+	// Sort the silence gaps from longest to shortest. Disappearing messages
+	// can erase a chat and fake a long gap, so use the second gap then.
+	slices.SortStableFunc(gaps, func(a, b struct {
+		d   time.Duration
+		idx int
+	}) int {
+		switch {
+		case a.d > b.d:
+			return -1
+		case a.d < b.d:
+			return 1
+		}
+		return 0
+	})
+	if info.Disappearing {
+		if len(gaps) >= 2 {
+			gaps = gaps[1:]
+		} else {
+			gaps = nil
+		}
+	}
+	longestGap := time.Duration(0)
+	comebackIdx := -1
+	if len(gaps) > 0 {
+		longestGap = gaps[0].d
+		comebackIdx = gaps[0].idx
+	}
 	if longestGap > 0 {
 		w.LongestSilence = span(longestGap)
 	}
@@ -386,13 +448,31 @@ func Analyze(msgs []Message) (*Wrapped, error) {
 		w.EmojiMonth = em[0].Key
 	}
 
-	w.TopWords, w.TopEmojis = top(words, 5), top(emojis, 5)
-	for i := range w.TopWords {
-		w.TopWords[i].By = owners(wordMine[w.TopWords[i].Key])
+	rakeStops := stopListForRake(cleanedMsgs, en)
+	rakePairs := rakeSinceKeys(cleanedMsgs, rakeStops)
+	w.TopWords = rakeTopWords(rakePairs, words, wordMine)
+	w.TopEmojis = top(emojis, 5)
+	if er := top(emojis, 8); len(er) > 0 {
+		maxN := er[0].N
+		for _, c := range er {
+			w.EmojiRanking = append(w.EmojiRanking, Bar{Key: c.Key, N: c.N, Pct: c.N * 100 / maxN})
+		}
 	}
 
 	// Shared and distinctive words.
 	a, b := w.People[0], w.People[1]
+	if a.Stickers > 0 || b.Stickers > 0 {
+		ranking := []*Person{a, b}
+		slices.SortStableFunc(ranking, func(x, y *Person) int { return y.Stickers - x.Stickers })
+		maxStickers := ranking[0].Stickers
+		for _, p := range ranking {
+			pct := 0
+			if maxStickers > 0 {
+				pct = p.Stickers * 100 / maxStickers
+			}
+			w.StickerRanking = append(w.StickerRanking, Bar{Key: p.Name, N: p.Stickers, Pct: pct})
+		}
+	}
 	var shared []Count
 	for word, n := range words {
 		if wordMine[word][a.Name] > 0 && wordMine[word][b.Name] > 0 {
@@ -429,25 +509,13 @@ func Analyze(msgs []Message) (*Wrapped, error) {
 		}
 	}
 
-	// Repeated phrases (bigrams and trigrams).
-	for k, n := range phrases {
-		if n >= 2 {
-			w.Phrases = append(w.Phrases, Count{Key: k, N: n})
-		}
-	}
-	slices.SortFunc(w.Phrases, func(x, y Count) int {
-		if x.N != y.N {
-			return y.N - x.N
-		}
-		return strings.Compare(x.Key, y.Key)
-	})
-	if len(w.Phrases) > 5 {
-		w.Phrases = w.Phrases[:5]
-	}
+	// Repeated phrases extracted with RAKE.
+	w.Phrases = rakePhrases(rakePairs, cleanedMsgs)
+	w.EmojiWar = emojiWar(a, b)
 
 	w.Awards = awards(w)
-	w.Summary = summarize(w.People[0], w.People[1])
 	w.ChatStatus, w.ChatStory = chatStory(w, hours)
+	w.ShortVersion = append(shortVersion(w), summarize(a, b)...)
 	return w, nil
 }
 
@@ -524,6 +592,17 @@ func snippet(s string) string {
 	return s
 }
 
+// messageText keeps the exact wording of the first and last messages for the
+// anniversary slide. Very long messages are cut to fit the screen.
+func messageText(s string) string {
+	s = strings.TrimSpace(strings.ReplaceAll(s, "<This message was edited>", ""))
+	r := []rune(s)
+	if len(r) > 280 {
+		return string(r[:279]) + "…"
+	}
+	return s
+}
+
 func personByName(w *Wrapped, name string) *Person {
 	for _, p := range w.People {
 		if p != nil && p.Name == name {
@@ -534,6 +613,7 @@ func personByName(w *Wrapped, name string) *Person {
 }
 
 func chatStory(w *Wrapped, hours [24]int) (string, string) {
+	a, b := w.People[0], w.People[1]
 	total, night, morning, laughs, questions := 0, 0, 0, 0, 0
 	for h, n := range hours {
 		total += n
@@ -548,18 +628,48 @@ func chatStory(w *Wrapped, hours [24]int) (string, string) {
 		laughs += p.Laughs
 		questions += p.Questions
 	}
+
+	title := "The Daily Debrief"
+	var parts []string
 	switch {
-	case night*100 > total*35:
-		return "The After-Hours Hotline", fmt.Sprintf("%d%% of your messages landed between 10 PM and 4 AM. Your chat's peak hour was %s.", night*100/total, w.Hour)
-	case morning*100 > total*45:
-		return "The Morning Check-In", fmt.Sprintf("%d%% of your messages arrived before noon. Your most active hour was %s.", morning*100/total, w.Hour)
-	case laughs*100 > total*18:
-		return "The Laugh Track", fmt.Sprintf("At least %d messages brought a laugh or a 😂/🤣. The jokes are part of the routine.", laughs)
-	case questions*100 > total*22:
-		return "The Deep-Dive Duo", fmt.Sprintf("You asked %d questions between you. This chat keeps the conversation moving.", questions)
+	case total > 0 && night*100 > total*35:
+		title = "The After-Hours Hotline"
+		parts = append(parts, fmt.Sprintf("Most of your words found each other late at night — %d%% of them arrived between 10 PM and 4 AM, when the world was quiet and this chat was not.", night*100/total))
+	case total > 0 && morning*100 > total*45:
+		title = "The Morning Check-In"
+		parts = append(parts, fmt.Sprintf("Your days often began with each other — %d%% of your messages arrived before noon, like a small sign that someone was thinking of you.", morning*100/total))
+	case total > 0 && laughs*100 > total*18:
+		title = "The Laugh Track"
+		parts = append(parts, fmt.Sprintf("Some chats are serious. Yours laughs out loud — at least %d messages carried a laugh, a 😂 or a 🤣, and those jokes became part of your everyday language.", laughs))
+	case total > 0 && questions*100 > total*22:
+		title = "The Deep-Dive Duo"
+		parts = append(parts, fmt.Sprintf("You never run out of things to ask each other — %d questions between you, each one a small door into the other person's day.", questions))
 	default:
-		return "The Daily Debrief", fmt.Sprintf("You kept the conversation going from %s to %s, with %s as your busiest weekday.", w.From, w.To, w.BusyWeekday)
+		parts = append(parts, fmt.Sprintf("You kept showing up for each other from %s to %s, turning ordinary days into something worth remembering.", w.From, w.To))
 	}
+	parts = append(parts, fmt.Sprintf("Across %d messages and %d active days, this stopped being just a chat. It became the place where your days met.", w.Messages, w.ActiveDays))
+	if w.LongestStreak >= 2 {
+		parts = append(parts, fmt.Sprintf("For %d days in a row, one of you always came back to the other.", w.LongestStreak))
+	}
+	if w.Comeback != nil {
+		parts = append(parts, fmt.Sprintf("Even after %s of silence, %s reached out again and found you.", w.Comeback.Span, w.Comeback.Name))
+	}
+	if a.Starts > 0 && b.Starts > 0 {
+		if a.Starts >= b.Starts*2 || b.Starts >= a.Starts*2 {
+			starter := a
+			if b.Starts > a.Starts {
+				starter = b
+			}
+			parts = append(parts, fmt.Sprintf("%s kept opening the door, and you both kept walking through it.", starter.Name))
+		} else {
+			parts = append(parts, fmt.Sprintf("%s started %d conversations and %s started %d — two people choosing each other, again and again.", a.Name, a.Starts, b.Name, b.Starts))
+		}
+	}
+	if laughs > 0 {
+		parts = append(parts, fmt.Sprintf("You shared %s between you, and those small moments are the ones you will remember.", quantity(laughs, "laugh")))
+	}
+	parts = append(parts, fmt.Sprintf("Not every message was big. But %d words from two people became a story that is yours alone — and it is still being written.", w.Words))
+	return title, strings.Join(parts, " ")
 }
 
 func summarize(a, b *Person) []string {
@@ -602,7 +712,13 @@ func mediaCategory(s string) string {
 	s = strings.TrimSpace(s)
 	if strings.HasSuffix(s, "(file attached)") {
 		name := strings.TrimSpace(strings.TrimSuffix(s, "(file attached)"))
-		switch strings.ToLower(path.Ext(name)) {
+		base := strings.ToLower(path.Base(name))
+		ext := strings.ToLower(path.Ext(base))
+		// WhatsApp saves stickers as .webp files, often named STICKER-...webp.
+		if ext == ".webp" || strings.Contains(base, "sticker") {
+			return "sticker"
+		}
+		switch ext {
 		case ".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic":
 			return "image"
 		case ".mp4", ".mov", ".avi", ".mkv", ".3gp":
@@ -618,12 +734,12 @@ func mediaCategory(s string) string {
 	if s == "<media omitted>" {
 		return "other"
 	}
-	for _, category := range []string{"image", "video", "audio", "sticker", "gif", "document", "video note", "contact card"} {
+	for _, category := range []string{"image", "video", "audio", "sticker", "gif", "document", "video note", "contact card", "live location", "poll"} {
 		if strings.HasSuffix(s, category+" omitted") {
 			switch category {
 			case "video note":
 				return "video"
-			case "contact card":
+			case "contact card", "live location", "poll":
 				return "other"
 			default:
 				return category
@@ -631,6 +747,21 @@ func mediaCategory(s string) string {
 		}
 	}
 	return ""
+}
+
+// placeholderMessage reports deleted messages and media notices that do not
+// match the standard omitted forms.
+func placeholderMessage(low string) bool {
+	if low == "this message was deleted" || low == "you deleted this message" || low == "null" {
+		return true
+	}
+	if strings.Contains(low, "this message was deleted") || strings.Contains(low, "you deleted this message") {
+		return true
+	}
+	if len(strings.Fields(low)) <= 5 && (strings.Contains(low, "omitted") || strings.Contains(low, "missed voice call") || strings.Contains(low, "missed video call") || strings.Contains(low, "media not included")) {
+		return true
+	}
+	return false
 }
 
 func updateExchange(w *Wrapped, msgs []Message, people map[string]bool, best *time.Duration) {
@@ -680,54 +811,315 @@ func topWeekdays(m map[string]int) []Count {
 	return c
 }
 
-// splitEmojis keeps skin tones, joined emojis and flags in one piece.
-func splitEmojis(s string) (out []string) {
-	r := []rune(s)
-	flag := func(c rune) bool { return c >= 0x1F1E6 && c <= 0x1F1FF }
-	for i := 0; i < len(r); i++ {
-		c := r[i]
-		if (c == '#' || c == '*' || c >= '0' && c <= '9') && i+1 < len(r) {
-			j := i + 1
-			if r[j] == 0xFE0F {
-				j++
-			}
-			if j < len(r) && r[j] == 0x20E3 {
-				out = append(out, string(r[i:j+1]))
-				i = j
-				continue
-			}
-		}
-		if !isEmojiBase(c) {
+// splitEmojis parses emoji sequences. gomoji handles known characters; the
+// fallback covers newer emojis that are not in its map. Skin tones, joined
+// emojis, flags and keycaps stay in one piece.
+func splitEmojis(s string) []string {
+	if !hasEmojiCandidate(s) {
+		return nil
+	}
+	var out []string
+	gr := uniseg.NewGraphemes(s)
+	for gr.Next() {
+		cluster := gr.Str()
+		if em, err := gomoji.GetInfo(cluster); err == nil {
+			out = append(out, em.Character)
 			continue
 		}
-		j := consumeEmojiModifiers(r, i+1)
-		if flag(c) && j < len(r) && flag(r[j]) {
-			j++
+		if isEmojiCluster(cluster) {
+			out = append(out, cluster)
 		}
-		for j+1 < len(r) && r[j] == 0x200D && isEmojiBase(r[j+1]) {
-			j = consumeEmojiModifiers(r, j+2)
-		}
-		out = append(out, string(r[i:j]))
-		i = j - 1
 	}
 	return out
 }
 
-func isEmojiBase(c rune) bool {
-	return c >= 0x1F000 && c <= 0x1FAFF ||
-		c >= 0x2600 && c <= 0x27BF ||
-		c >= 0x2300 && c <= 0x23FF ||
-		c >= 0x2B00 && c <= 0x2BFF ||
-		c == 0x00A9 || c == 0x00AE || c == 0x203C || c == 0x2049 ||
-		c == 0x2122 || c == 0x2139 || c == 0x3030 || c == 0x303D ||
-		c == 0x3297 || c == 0x3299
+func hasEmojiCandidate(s string) bool {
+	for _, r := range s {
+		if isEmojiRune(r) || r == 0x20E3 || r == 0xFE0F {
+			return true
+		}
+	}
+	return false
 }
 
-func consumeEmojiModifiers(r []rune, j int) int {
-	for j < len(r) && (r[j] == 0xFE0F || r[j] >= 0x1F3FB && r[j] <= 0x1F3FF || r[j] >= 0xE0020 && r[j] <= 0xE007F) {
-		j++
+func isEmojiCluster(cluster string) bool {
+	if strings.ContainsRune(cluster, 0x20E3) {
+		return true
 	}
-	return j
+	rs := []rune(cluster)
+	if len(rs) == 0 {
+		return false
+	}
+	if rs[0] >= 0x1F1E6 && rs[0] <= 0x1F1FF {
+		return true
+	}
+	// Text symbols count as emoji only with the emoji variation selector.
+	if strings.ContainsRune(cluster, 0xFE0F) && (rs[0] == 0x00A9 || rs[0] == 0x00AE || rs[0] == 0x2122 || rs[0] == 0x2139) {
+		return true
+	}
+	for _, r := range rs {
+		if isEmojiRune(r) {
+			return true
+		}
+	}
+	return false
+}
+
+// isEmojiRune matches the Unicode blocks that hold emoji and pictographs.
+func isEmojiRune(r rune) bool {
+	switch {
+	case r >= 0x1F000 && r <= 0x1FAFF, // mahjong, cards, enclosed, transport, emoji blocks
+		r >= 0x2600 && r <= 0x27BF, // misc symbols and dingbats
+		r >= 0x2194 && r <= 0x2199,
+		r == 0x21A9 || r == 0x21AA,
+		r >= 0x231A && r <= 0x231B,
+		r >= 0x23E9 && r <= 0x23F3,
+		r >= 0x23F8 && r <= 0x23FA,
+		r == 0x24C2,
+		r >= 0x25AA && r <= 0x25FE,
+		r == 0x25B6 || r == 0x25C0,
+		r >= 0x2934 && r <= 0x2935,
+		r >= 0x2B05 && r <= 0x2B07,
+		r == 0x2B1B || r == 0x2B1C || r == 0x2B50 || r == 0x2B55,
+		r == 0x3030 || r == 0x303D || r == 0x3297 || r == 0x3299,
+		r == 0x203C || r == 0x2049:
+		return true
+	}
+	return false
+}
+
+// stopListForRake builds the stop-word list that RAKE needs from the tokens in
+// the chat. It uses the orsinium-labs/stopwords English list plus a few chat
+// slang words. Each word is quoted so the RAKE stop-word regex stays valid.
+func stopListForRake(cleaned [][]string, en *stopwords.Stopwords) []string {
+	seen := map[string]int{}
+	for _, toks := range cleaned {
+		for _, t := range toks {
+			if en.Contains(t) || stop[t] {
+				seen[t]++
+			}
+		}
+	}
+	type wordCount struct {
+		word string
+		n    int
+	}
+	list := make([]wordCount, 0, len(seen))
+	for word, n := range seen {
+		list = append(list, wordCount{word, n})
+	}
+	slices.SortFunc(list, func(x, y wordCount) int {
+		if x.n != y.n {
+			return y.n - x.n
+		}
+		return strings.Compare(x.word, y.word)
+	})
+	// Keep the regex small so RAKE stays fast on large chats.
+	const maxStops = 200
+	if len(list) > maxStops {
+		list = list[:maxStops]
+	}
+	out := make([]string, 0, len(list))
+	for _, x := range list {
+		out = append(out, regexp.QuoteMeta(x.word))
+	}
+	slices.Sort(out)
+	return out
+}
+
+// rakeSampleLimit caps the text sent to RAKE. Real counts still cover the
+// whole chat, so a sample keeps load time short without changing top words.
+const rakeSampleLimit = 60_000
+
+func rakeSinceKeys(cleaned [][]string, stops []string) rake.PairList {
+	var b strings.Builder
+	for _, toks := range cleaned {
+		if b.Len() >= rakeSampleLimit {
+			break
+		}
+		b.WriteString(strings.Join(toks, " "))
+		b.WriteByte('\n')
+	}
+	if b.Len() == 0 {
+		return nil
+	}
+	if len(stops) == 0 {
+		return rake.RunRake(b.String())
+	}
+	return rake.RunRakeI18N(b.String(), stops)
+}
+
+// rakeTopWords picks the most used single-word keywords. RAKE extracts the
+// keywords, then real counts decide the final order. Media placeholder words
+// are skipped, so the next real word takes their place.
+func rakeTopWords(pairs rake.PairList, words map[string]int, wordMine map[string]map[string]int) []Count {
+	var found []Count
+	seen := map[string]bool{}
+	for _, pair := range pairs {
+		k := strings.TrimSpace(pair.Key)
+		if k == "" || strings.ContainsAny(k, " \t") || seen[k] || junkWords[k] || len([]rune(k)) <= 1 {
+			continue
+		}
+		n := words[k]
+		if n == 0 {
+			continue
+		}
+		seen[k] = true
+		found = append(found, Count{Key: k, N: n, By: owners(wordMine[k])})
+	}
+	slices.SortFunc(found, func(x, y Count) int {
+		if x.N != y.N {
+			return y.N - x.N
+		}
+		return strings.Compare(x.Key, y.Key)
+	})
+	for _, c := range top(words, len(words)) {
+		if len(found) >= 5 {
+			break
+		}
+		if seen[c.Key] || junkWords[c.Key] {
+			continue
+		}
+		seen[c.Key] = true
+		found = append(found, Count{Key: c.Key, N: c.N, By: owners(wordMine[c.Key])})
+	}
+	if len(found) > 5 {
+		found = found[:5]
+	}
+	return found
+}
+
+func rakePhrases(pairs rake.PairList, cleaned [][]string) []Count {
+	var out []Count
+	seen := map[string]bool{}
+	for _, pair := range pairs {
+		parts := strings.Fields(pair.Key)
+		if len(parts) < 2 || len(parts) > 4 {
+			continue
+		}
+		k := strings.Join(parts, " ")
+		if seen[k] {
+			continue
+		}
+		bad := false
+		for _, t := range parts {
+			if junkWords[t] {
+				bad = true
+			}
+		}
+		if bad {
+			continue
+		}
+		seen[k] = true
+		if n := countPhrase(cleaned, parts); n >= 2 {
+			out = append(out, Count{Key: k, N: n})
+		}
+	}
+	slices.SortFunc(out, func(x, y Count) int {
+		if x.N != y.N {
+			return y.N - x.N
+		}
+		return strings.Compare(x.Key, y.Key)
+	})
+	if len(out) > 5 {
+		out = out[:5]
+	}
+	return out
+}
+
+func countPhrase(cleaned [][]string, parts []string) int {
+	n := 0
+	for _, toks := range cleaned {
+		for j := 0; j+len(parts) <= len(toks); j++ {
+			match := true
+			for k, part := range parts {
+				if toks[j+k] != part {
+					match = false
+					break
+				}
+			}
+			if match {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+func emojiWar(a, b *Person) *EmojiWar {
+	if a.EmojisN == 0 && b.EmojisN == 0 {
+		return nil
+	}
+	war := &EmojiWar{
+		AName: a.Name, BName: b.Name,
+		AEmoji: a.SignatureEmoji.Key, ACount: a.SignatureEmoji.N,
+		BEmoji: b.SignatureEmoji.Key, BCount: b.SignatureEmoji.N,
+		ATop: topEmojiCounts(a.EmojiRank), BTop: topEmojiCounts(b.EmojiRank),
+	}
+	switch {
+	case war.ACount > war.BCount:
+		war.Winner = a.Name + " wins the emoji war"
+	case war.BCount > war.ACount:
+		war.Winner = b.Name + " wins the emoji war"
+	case a.EmojisN > b.EmojisN:
+		war.Winner = a.Name + " wins the emoji war on total emojis"
+	case b.EmojisN > a.EmojisN:
+		war.Winner = b.Name + " wins the emoji war on total emojis"
+	default:
+		war.Winner = "It is a tie"
+	}
+	ae, be := war.AEmoji, war.BEmoji
+	if ae == "" {
+		ae = "none"
+	}
+	if be == "" {
+		be = "none"
+	}
+	war.Detail = fmt.Sprintf("Top emoji: %s %d vs %s %d · Total emojis: %d vs %d", ae, war.ACount, be, war.BCount, a.EmojisN, b.EmojisN)
+	return war
+}
+
+func topEmojiCounts(c []Count) []Count {
+	if len(c) > 3 {
+		return c[:3]
+	}
+	return c
+}
+
+// shortVersion writes a short summary from the chat facts. It never quotes
+// random messages from the file.
+func shortVersion(w *Wrapped) []string {
+	a, b := w.People[0], w.People[1]
+	out := []string{fmt.Sprintf("From %s to %s, %s and %s sent %d messages — ordinary days turned into a story.", w.From, w.To, a.Name, b.Name, w.Messages)}
+
+	balance := "You send about the same number of messages. This chat is carried by two hands."
+	if a.Share-b.Share >= 5 {
+		balance = fmt.Sprintf("%s sends the most messages (%d%%), but every message still needs someone to receive it.", a.Name, a.Share)
+	} else if b.Share-a.Share >= 5 {
+		balance = fmt.Sprintf("%s sends the most messages (%d%%), but every message still needs someone to receive it.", b.Name, b.Share)
+	}
+	out = append(out, balance)
+
+	fav := []string{}
+	if len(w.TopWords) > 0 {
+		fav = append(fav, fmt.Sprintf("your favourite word is “%s”", w.TopWords[0].Key))
+	}
+	if len(w.TopEmojis) > 0 {
+		fav = append(fav, fmt.Sprintf("your favourite emoji is %s", w.TopEmojis[0].Key))
+	}
+	if w.BusyWeekday != "" {
+		fav = append(fav, fmt.Sprintf("you talk most on %s around %s", w.BusyWeekday, w.Hour))
+	}
+	if len(fav) > 0 {
+		line := fav[0]
+		if len(fav) > 1 {
+			line = strings.Join(fav[:len(fav)-1], ", ") + " and " + fav[len(fav)-1]
+		}
+		s := []rune(line)
+		s[0] = unicode.ToUpper(s[0])
+		out = append(out, "The little things that make it yours: "+string(s)+".")
+	}
+	return out
 }
 
 func top(m map[string]int, n int) []Count {

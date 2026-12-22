@@ -116,12 +116,12 @@ main {
   position: relative;
   width: 100%;
   max-width: 30rem;
-  animation: rise .55s cubic-bezier(.22, .8, .28, 1) both;
+  animation: rise .8s cubic-bezier(.22, .8, .28, 1) both;
 }
-.slide > *:nth-child(2) { animation-delay: .05s }
-.slide > *:nth-child(3) { animation-delay: .1s }
-.slide > *:nth-child(4) { animation-delay: .15s }
-.slide > *:nth-child(5) { animation-delay: .2s }
+.slide > *:nth-child(2) { animation-delay: .08s }
+.slide > *:nth-child(3) { animation-delay: .16s }
+.slide > *:nth-child(4) { animation-delay: .24s }
+.slide > *:nth-child(5) { animation-delay: .32s }
 
 .plum::before { background: radial-gradient(120% 70% at 15% 0%, rgba(139, 92, 246, .22), transparent 65%) }
 .gold::before { background: radial-gradient(120% 70% at 85% 0%, rgba(251, 191, 36, .13), transparent 65%) }
@@ -244,27 +244,6 @@ input[type=file] {
   opacity: 0;
   width: 1px;
   height: 1px;
-}
-
-.select-label {
-  display: block;
-  margin-top: 1rem;
-  font-size: .78rem;
-  font-weight: 600;
-  letter-spacing: .04em;
-  color: var(--muted);
-}
-select {
-  display: block;
-  width: 100%;
-  margin-top: .5rem;
-  padding: .8rem 1rem;
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  background: var(--surface-2);
-  color: var(--text);
-  font-family: inherit;
-  font-size: .95rem;
 }
 
 #status {
@@ -505,6 +484,43 @@ ol.words li span {
   background: linear-gradient(180deg, var(--muted), transparent);
 }
 
+/* Down arrow button on each slide to move to the next slide. */
+.slide > .slide-down {
+  position: absolute;
+  left: calc(50% - 1.4rem);
+  bottom: calc(env(safe-area-inset-bottom) + 1.1rem);
+  z-index: 2;
+  width: 2.8rem;
+  height: 2.8rem;
+  max-width: none;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: rgba(20, 20, 22, .6);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  color: var(--text);
+  cursor: pointer;
+  animation: arrowFloat 2.2s ease-in-out infinite;
+  -webkit-tap-highlight-color: transparent;
+}
+.slide > .slide-down:hover { background: rgba(255, 255, 255, .14) }
+.slide > .slide-down:focus-visible { outline: 2px solid var(--accent-1); outline-offset: 2px }
+.slide-down span {
+  width: .62rem;
+  height: .62rem;
+  margin-top: -.28rem;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(45deg);
+}
+@keyframes arrowFloat {
+  0%, 100% { transform: translateY(0) }
+  50% { transform: translateY(4px) }
+}
+
 @keyframes rise {
   from { opacity: 0; transform: translateY(14px) }
   to { opacity: 1; transform: none }
@@ -539,12 +555,6 @@ ol.words li span {
   border-radius: 50%;
   background: #34d399;
   box-shadow: 0 0 8px rgba(52, 211, 153, .7);
-}
-.pname, .bubble { transition: filter .2s ease }
-body.privacy .pname, body.privacy .bubble {
-  filter: blur(7px);
-  user-select: none;
-  -webkit-user-select: none;
 }
 .minigrid {
   display: grid;
@@ -644,6 +654,117 @@ body.privacy .pname, body.privacy .bubble {
   color: var(--muted);
 }
 .award b { font-size: 1.1rem; font-weight: 600 }
+
+/* Emoji war and ranking */
+.war { margin-top: 1rem }
+.war-grid {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: .75rem;
+  margin-top: .75rem;
+  text-align: center;
+}
+.war-side {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: .2rem;
+  min-width: 0;
+}
+.war-side .pills { justify-content: center; margin-top: .3rem }
+.war-vs {
+  font-size: .68rem;
+  font-weight: 700;
+  letter-spacing: .12em;
+  color: var(--muted);
+}
+.war-winner { margin-top: .85rem; text-align: center }
+.emoji-rank { margin-top: 0 }
+.emoji-row span:first-child { font-size: 1.2rem; line-height: 1.2 }
+.short-version { border-color: rgba(167, 139, 250, .35) }
+/* A special serif font gives the chat summary a warmer, storybook feel. */
+.chat-summary h2,
+.chat-summary .chat-story,
+.chat-summary .short-version {
+  font-family: "Playfair Display", Georgia, "Times New Roman", serif;
+}
+.chat-summary h2 { font-weight: 600; letter-spacing: -.02em }
+.chat-story {
+  margin-top: .75rem;
+  font-size: 1.16rem;
+  font-style: italic;
+  font-weight: 500;
+  line-height: 1.65;
+  color: rgba(245, 245, 247, .92);
+  letter-spacing: 0;
+}
+.chat-summary .short-version { font-style: italic; font-weight: 500 }
+.small.note {
+  padding: .75rem .9rem;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+}
+.sticker-rank .brow { grid-template-columns: 6.5rem 1fr auto }
+.sticker-rank .brow span:first-child { font-size: .8rem; color: var(--text) }
+
+/* First-slide PowerPoint-style transitions and confetti. These are slow and
+   soft on purpose, so the motion reads as smooth instead of abrupt. */
+.slide[class*="pp-"] { will-change: transform, opacity, clip-path }
+.slide.pp-fly { animation: pptFly 2.2s cubic-bezier(.16, 1, .3, 1) both }
+.slide.pp-zoom { animation: pptZoom 2.1s cubic-bezier(.16, 1, .3, 1) both }
+.slide.pp-drop { animation: pptDrop 2.2s cubic-bezier(.16, 1, .3, 1) both }
+.slide.pp-spin { animation: pptSpin 2.3s cubic-bezier(.16, 1, .3, 1) both }
+.slide.pp-wipe { animation: pptWipe 2.1s cubic-bezier(.33, 1, .68, 1) both }
+.slide.pp-split { animation: pptSplit 2.1s cubic-bezier(.33, 1, .68, 1) both }
+@keyframes pptFly {
+  from { opacity: 0; transform: translate3d(-55vw, 0, 0) }
+  60% { opacity: 1 }
+  to { opacity: 1; transform: none }
+}
+@keyframes pptZoom {
+  from { opacity: 0; transform: scale(.78) }
+  60% { opacity: 1 }
+  to { opacity: 1; transform: none }
+}
+@keyframes pptDrop {
+  from { opacity: 0; transform: translate3d(0, -50vh, 0) }
+  60% { opacity: 1 }
+  to { opacity: 1; transform: none }
+}
+@keyframes pptSpin {
+  from { opacity: 0; transform: rotate(-8deg) scale(1.08) }
+  60% { opacity: 1 }
+  to { opacity: 1; transform: none }
+}
+@keyframes pptWipe {
+  from { clip-path: inset(0 100% 0 0) }
+  to { clip-path: inset(0 0 0 0) }
+}
+@keyframes pptSplit {
+  from { clip-path: inset(50% 0 50% 0) }
+  to { clip-path: inset(0 0 0 0) }
+}
+.confetti {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  pointer-events: none;
+  overflow: hidden;
+}
+.confetti i {
+  position: absolute;
+  top: -24px;
+  display: block;
+  border-radius: 2px;
+  animation: confettiFall 2.6s linear forwards;
+}
+@keyframes confettiFall {
+  0% { transform: translate3d(0, -10vh, 0) rotate(0deg); opacity: 1 }
+  85% { opacity: 1 }
+  100% { transform: translate3d(var(--drift, 0), 110vh, 0) rotate(var(--spin, 360deg)); opacity: 0 }
+}
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important }

@@ -104,15 +104,11 @@ func analyze(w http.ResponseWriter, r *http.Request) (*Wrapped, error) {
 	if err != nil {
 		return nil, err
 	}
-	order := r.FormValue("date_order")
-	if order == "" {
-		order = "auto"
-	}
-	msgs, err := ParseWithDateOrder(text, order)
+	msgs, info, err := ParseChat(text)
 	if err != nil {
 		return nil, err
 	}
-	return Analyze(msgs)
+	return AnalyzeChat(msgs, info)
 }
 
 func routes() http.Handler {

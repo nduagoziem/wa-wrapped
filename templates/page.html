@@ -4,25 +4,25 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#000000">
-<title>Wa-Wrapped</title>
+<title>WA-Wrapped</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,600;1,500;1,600&display=swap">
 <link rel="stylesheet" href="/static/style.css">
 <script src="/static/htmx.min.js" defer></script>
 <script src="/static/app.js" defer></script>
 </head>
 <body>
-<audio id="wrapped-music" autoplay loop preload="auto">
-  <source src="/static/audio/memories.mp3" type="audio/mpeg">
-</audio>
+<audio id="wrapped-music" autoplay preload="auto"></audio>
 <header class="topbar">
-  <span class="brand"><i></i>Chat Wrapped</span>
+  <span class="brand"><i></i>WA Wrapped</span>
   <div class="topbar-actions">
-    <button id="privacy-toggle" class="music-control" type="button" aria-pressed="false" hidden>Privacy mode</button>
     <button id="music-toggle" class="music-control" type="button" aria-pressed="false">Play music</button>
   </div>
 </header>
 <main id="out">
   <section class="slide plum">
-    <p class="eyebrow">Chat Wrapped</p>
+    <p class="eyebrow">WA Wrapped</p>
     <h1 class="gradient">Your chat, wrapped.</h1>
     <p>See how you and one other person really talk.</p>
     <p class="badge"><i></i>Only you can see this · processed in memory, not stored</p>
@@ -30,16 +30,10 @@
       <label class="button">Choose chat file
         <input type="file" name="chat" accept=".txt,.zip,.gz">
       </label>
-      <label class="select-label">Date format in the export
-        <select name="date_order">
-          <option value="auto">Detect automatically</option>
-          <option value="dmy">Day / month / year</option>
-          <option value="mdy">Month / day / year</option>
-        </select>
-      </label>
     </form>
     <p id="status" role="status"></p>
-    <p class="small">In WhatsApp, open the chat, tap Export chat and pick Without media. Your chat is processed in memory and is not stored by this app. If every date is ambiguous (for example 03/04/2026), choose its format above.</p>
+    <p class="small">In WhatsApp, open the chat, tap Export chat and pick Without media.</p>
+    <p class="small note">Your result and the other person’s result may differ. One of you may have lost some chats, or the export may cover a different time. Each result only shows the messages in that person’s export.</p>
     <div class="scroll-hint" aria-hidden="true"><span>Swipe up</span><i></i></div>
   </section>
 </main>
