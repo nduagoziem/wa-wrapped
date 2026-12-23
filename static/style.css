@@ -706,6 +706,19 @@ ol.words li span {
   border-radius: 16px;
   background: var(--surface);
 }
+/* Step-by-step guide for the chat export, shown on the start slide. */
+.howto summary {
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+}
+.howto ol {
+  margin: .6rem 0 0;
+  padding-left: 1.2rem;
+}
+.howto li + li { margin-top: .4rem }
+.howto p { margin-top: .6rem; font-size: inherit; color: inherit }
+.howto b { color: var(--text) }
 
 /* Footer pinned to the bottom of the screen on every page. */
 .site-footer {
