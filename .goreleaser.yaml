@@ -1,0 +1,69 @@
+# GoReleaser config for wa-wrapped.
+version: 2
+
+project_name: wa-wrapped
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  - id: wa-wrapped
+    main: .
+    binary: wa-wrapped
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - windows
+      - darwin
+    goarch:
+      - amd64
+      - arm64
+      - arm
+    # Go does not support 32-bit ARM on Windows or macOS.
+    ignore:
+      - goos: windows
+        goarch: arm
+      - goos: darwin
+        goarch: arm
+    ldflags:
+      # Strip debug data and set the version string.
+      - -s -w -X main.version={{.Version}}
+
+archives:
+  - id: wa-wrapped
+    formats:
+      - tar.gz
+    format_overrides:
+      # Windows users get a zip file.
+      - goos: windows
+        formats:
+          - zip
+    name_template: >-
+      {{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}
+    files:
+      - README.md
+      - LICENSE
+
+checksum:
+  # Publish a checksum file for all archives.
+  name_template: checksums.txt
+
+snapshot:
+  # Local test builds use a snapshot version.
+  version_template: "{{ incpatch .Version }}-next"
+
+changelog:
+  # Build release notes from commit messages.
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^chore:"
+
+release:
+  # Create a GitHub release from the pushed tag.
+  draft: false
+  prerelease: auto
