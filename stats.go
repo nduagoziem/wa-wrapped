@@ -127,6 +127,11 @@ func Analyze(msgs []Message) (*Wrapped, error) {
 // disappearing messages to pick the longest silence gap.
 func AnalyzeChat(msgs []Message, info ChatInfo) (*Wrapped, error) {
 	slices.SortStableFunc(msgs, func(a, b Message) int { return a.At.Compare(b.At) })
+	var err error
+	msgs, err = resolveSenders(msgs)
+	if err != nil {
+		return nil, err
+	}
 	en := englishStopwords()
 	w := &Wrapped{}
 	people := map[string]*Person{}
@@ -517,6 +522,145 @@ func AnalyzeChat(msgs []Message, info ChatInfo) (*Wrapped, error) {
 	w.ChatStatus, w.ChatStory = chatStory(w, hours)
 	w.ShortVersion = append(shortVersion(w), summarize(a, b)...)
 	return w, nil
+}
+
+// senderRange stores one sender label and the time range where it appears.
+type senderRange struct {
+	name        string
+	count       int
+	first, last time.Time
+}
+
+// resolveSenders finds the real people in the chat. A one-on-one export can
+// show more than two names. A contact can change their name or phone number
+// mid-chat, so the old label stops when the new label starts. A pasted line in
+// a message can also look like a message header. Merge labels whose times do
+// not overlap, ignore tiny stray labels, and return the group chat error only
+// when three or more people wrote enough messages to be real.
+func resolveSenders(msgs []Message) ([]Message, error) {
+	ranges := map[string]*senderRange{}
+	var order []*senderRange
+	for _, m := range msgs {
+		r := ranges[m.Sender]
+		if r == nil {
+			r = &senderRange{name: m.Sender, first: m.At, last: m.At}
+			ranges[m.Sender] = r
+			order = append(order, r)
+		}
+		r.count++
+		if m.At.Before(r.first) {
+			r.first = m.At
+		}
+		if m.At.After(r.last) {
+			r.last = m.At
+		}
+	}
+	if len(order) <= 2 {
+		return msgs, nil
+	}
+
+	// Merge two labels that never appear at the same time. This is what a
+	// rename or a phone number change looks like in an export: the old label
+	// stops, the new label starts, and the other person writes across both.
+	idents := order
+	alias := map[string]string{}
+	for len(idents) > 2 {
+		var keep, drop *senderRange
+		for i := 0; i < len(idents) && drop == nil; i++ {
+			for j := i + 1; j < len(idents); j++ {
+				a, b := idents[i], idents[j]
+				// Put the earlier label in a and the later label in b.
+				if b.last.Before(a.first) {
+					a, b = b, a
+				}
+				if !a.last.Before(b.first) {
+					continue // both labels write at the same time
+				}
+				// Another person must write across the gap between the two
+				// labels. A stray pasted line has no such person around it.
+				spans := false
+				for _, k := range idents {
+					if k != a && k != b && !k.first.After(a.last) && !k.last.Before(b.first) {
+						spans = true
+						break
+					}
+				}
+				if !spans {
+					continue
+				}
+				keep, drop = a, b
+				// Keep the busier label; on a tie keep the newer label.
+				if b.count > a.count || (b.count == a.count && b.first.After(a.first)) {
+					keep, drop = b, a
+				}
+				break
+			}
+		}
+		if drop == nil {
+			break
+		}
+		alias[drop.name] = keep.name
+		// Labels already merged into drop now belong to keep.
+		for name, target := range alias {
+			if target == drop.name {
+				alias[name] = keep.name
+			}
+		}
+		keep.count += drop.count
+		if drop.first.Before(keep.first) {
+			keep.first = drop.first
+		}
+		if drop.last.After(keep.last) {
+			keep.last = drop.last
+		}
+		next := make([]*senderRange, 0, len(idents)-1)
+		for _, id := range idents {
+			if id != drop {
+				next = append(next, id)
+			}
+		}
+		idents = next
+	}
+
+	// Ignore labels that are too small to be a real person. These are mostly
+	// lines pasted inside a message that look like a new message header.
+	noise := map[string]bool{}
+	if len(idents) > 2 {
+		slices.SortStableFunc(idents, func(a, b *senderRange) int { return b.count - a.count })
+		tiny := max(1, len(msgs)/100) // up to 1% of the chat
+		for _, id := range idents[2:] {
+			if id.count <= tiny {
+				noise[id.name] = true
+			}
+		}
+		if len(idents)-len(noise) > 2 {
+			return nil, errors.New("This looks like a group chat. Upload a one-on-one chat.")
+		}
+	}
+
+	// Point every old label to its final label, then drop stray labels.
+	final := map[string]string{}
+	for name := range ranges {
+		cur := name
+		for {
+			next, ok := alias[cur]
+			if !ok || next == cur {
+				break
+			}
+			cur = next
+		}
+		final[name] = cur
+	}
+	out := make([]Message, 0, len(msgs))
+	for _, m := range msgs {
+		name := final[m.Sender]
+		if noise[name] {
+			continue
+		}
+		m.Sender = name
+		out = append(out, m)
+	}
+	return out, nil
 }
 
 func awards(w *Wrapped) []Award {

@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"errors"
 	"mime/multipart"
 	"net/http/httptest"
 	"reflect"
@@ -85,6 +86,83 @@ func TestEmojiSequencesAndWordOwners(t *testing.T) {
 	}
 	if w.TopWords[0].Key != "pizza" || w.TopWords[0].By != "Ada (3)" {
 		t.Fatalf("top words = %#v", w.TopWords)
+	}
+}
+
+func TestOneOnOneWithExtraLabels(t *testing.T) {
+	// A renamed contact starts with a new label after the old label stops.
+	renamed := strings.Join([]string{
+		"01/03/2026, 10:00 - Me: hi",
+		"01/03/2026, 10:01 - +234 800 111: old name",
+		"01/03/2026, 10:02 - Me: still me",
+		"02/03/2026, 09:00 - Ada: new name",
+		"02/03/2026, 09:01 - Me: welcome",
+	}, "\n")
+	msgs, err := Parse(renamed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := Analyze(msgs)
+	if err != nil {
+		t.Fatalf("renamed contact: %v", err)
+	}
+	if w.People[0].Name != "Me" || w.People[1].Name != "Ada" || w.Messages != 5 {
+		t.Fatalf("renamed chat = %+v %+v", w.People[0], w.People[1])
+	}
+
+	// A pasted line in a message can look like a header with a new sender.
+	pasted := strings.Join([]string{
+		"01/03/2026, 10:00 - Ada: look at this",
+		"25/03/2026, 23:05 - Bank: debit alert",
+		"01/03/2026, 10:02 - Ben: ok",
+		"01/03/2026, 10:03 - Ada: cool",
+	}, "\n")
+	msgs, err = Parse(pasted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err = Analyze(msgs)
+	if err != nil || w.Messages != 3 {
+		t.Fatalf("pasted header: %v, messages = %d", err, w.Messages)
+	}
+
+	// iPhone marks notes from WhatsApp with a direction mark after the sender.
+	iPhone := "[01/03/2026, 10:00:00 AM] Ada: hi\n" +
+		"[01/03/2026, 10:01:00 AM] Bob: \u200eMissed voice call\n" +
+		"[01/03/2026, 10:02:00 AM] Ben: hello\n" +
+		"[01/03/2026, 10:03:00 AM] Ada: \u200eimage omitted\n"
+	msgs, err = Parse(iPhone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err = Analyze(msgs)
+	if err != nil || w.Messages != 3 || w.Media != 1 {
+		t.Fatalf("iPhone notes: %v, messages = %d, media = %d", err, w.Messages, w.Media)
+	}
+
+	// A real group chat must still be rejected.
+	group := "01/03/2026, 10:00 - Ada: hi\n01/03/2026, 10:01 - Ben: hi\n01/03/2026, 10:02 - Cara: hi\n" +
+		"01/03/2026, 10:03 - Ada: yo\n01/03/2026, 10:04 - Ben: yo\n01/03/2026, 10:05 - Cara: yo\n"
+	msgs, err = Parse(group)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Analyze(msgs); err == nil {
+		t.Fatal("group chat was accepted")
+	}
+}
+
+func TestSizeLimitAppliesAfterUnpack(t *testing.T) {
+	// A small gzip file must not hide a chat that is over the size limit.
+	var z bytes.Buffer
+	gw := gzip.NewWriter(&z)
+	gw.Write(bytes.Repeat([]byte("a"), maxUpload+1))
+	gw.Close()
+	if _, err := unpack(z.Bytes()); !errors.Is(err, errBig) {
+		t.Fatalf("gzip over limit: %v", err)
+	}
+	if _, err := unpack(bytes.Repeat([]byte("a"), maxUpload+1)); !errors.Is(err, errBig) {
+		t.Fatalf("plain text over limit: %v", err)
 	}
 }
 

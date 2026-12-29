@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 type Message struct {
@@ -23,6 +24,33 @@ type ChatInfo struct {
 var head = regexp.MustCompile(`^\[?(\d{1,2})[/.](\d{1,2})[/.](\d{2,4}),? (\d{1,2})[:.](\d{2})(?:[:.]\d{2})?(?: ?([APap])\.? ?[Mm]\.?)?(?:\]| -) (.*)$`)
 
 var clean = strings.NewReplacer("\u200e", "", "\u200f", "", "\u202f", " ", "\u00a0", " ", "\ufeff", "", "\r", "")
+
+// normalizeSender trims a sender name, drops invisible format characters and
+// the "~ " prefix that newer exports add for unsaved contacts. This keeps one
+// person from being counted as two people.
+func normalizeSender(s string) string {
+	s = strings.TrimSpace(strings.TrimPrefix(s, "~ "))
+	var b strings.Builder
+	for _, r := range s {
+		if unicode.Is(unicode.Cf, r) {
+			continue // drop direction marks, zero-width joiners and similar
+		}
+		b.WriteRune(r)
+	}
+	return strings.Join(strings.Fields(b.String()), " ")
+}
+
+// directionMarked reports whether the text right after the first ": " on the
+// raw line starts with an invisible direction mark (U+200E or U+200F). iPhone
+// puts this mark before notices written by WhatsApp, such as missed call notes.
+func directionMarked(rawLine string) bool {
+	_, rest, ok := strings.Cut(rawLine, ": ")
+	if !ok {
+		return false
+	}
+	rest = strings.TrimLeft(rest, " \t")
+	return strings.HasPrefix(rest, "\u200e") || strings.HasPrefix(rest, "\u200f")
+}
 
 func Parse(raw string) ([]Message, error) {
 	return ParseWithDateOrder(raw, "auto")
@@ -43,7 +71,9 @@ func ParseWithDateOrder(raw, order string) ([]Message, error) {
 }
 
 func parseWithDateOrder(raw, order string) ([]Message, ChatInfo, error) {
+	raw = strings.ReplaceAll(raw, "\r", "")
 	lines := strings.Split(clean.Replace(raw), "\n")
+	rawLines := strings.Split(raw, "\n") // keep the marks for directionMarked
 	info := ChatInfo{}
 
 	// A number above 12 reveals the date order. Day-first is the fallback.
@@ -67,7 +97,7 @@ func parseWithDateOrder(raw, order string) ([]Message, ChatInfo, error) {
 
 	var out []Message
 	open := false // whether the next plain line continues the last message
-	for _, l := range lines {
+	for i, l := range lines {
 		m := head.FindStringSubmatch(l)
 		if m == nil {
 			if open {
@@ -76,6 +106,16 @@ func parseWithDateOrder(raw, order string) ([]Message, ChatInfo, error) {
 			continue
 		}
 		sender, text, ok := strings.Cut(m[7], ": ")
+		if ok {
+			sender = normalizeSender(sender)
+			// iPhone writes the chat name in front of notes from WhatsApp,
+			// and marks those notes with an invisible direction mark after
+			// the ": ". Keep media notes as messages so media still counts,
+			// and treat all other marked lines as system notes.
+			if sender == "" || (directionMarked(rawLines[i]) && mediaCategory(strings.ToLower(text)) == "") {
+				ok = false
+			}
+		}
 		if !ok {
 			// System notice, such as a disappearing messages change.
 			low := strings.ToLower(m[7])

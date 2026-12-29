@@ -81,17 +81,20 @@ document.addEventListener('change', async (e) => {
   const status = document.getElementById('status');
   status.textContent = 'Reading your chat…';
   try {
-    let file = input.files[0];
+    const picked = input.files[0];
+    // Check the real file size before gzip. A compressed copy is small, so
+    // checking it after gzip would let a huge chat past the size limit.
+    if (picked.size > 8 * 1024 * 1024) {
+      status.textContent = 'That file is too large. Export the chat without media.';
+      return;
+    }
+    let file = picked;
     if (window.CompressionStream && window.DataTransfer) {
       const zipped = file.stream().pipeThrough(new CompressionStream('gzip'));
       file = new File([await new Response(zipped).blob()], 'chat.gz');
       const list = new DataTransfer();
       list.items.add(file);
       input.files = list.files;
-    }
-    if (file.size > 8 * 1024 * 1024) {
-      status.textContent = 'That file is too large. Export the chat without media.';
-      return;
     }
     htmx.trigger(input.form, 'ready');
   } catch (_) {

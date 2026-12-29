@@ -25,13 +25,16 @@ var (
 	slots = make(chan struct{}, 3) // uploads processed at once
 )
 
-const maxUpload, maxText = 8 << 20, 20 << 20
+// maxUpload is the largest chat file we accept. The same limit applies to the
+// text after gzip or zip is opened, so a small compressed file cannot move a
+// huge chat past the size check.
+const maxUpload = 8 << 20
 
 var errBig = errors.New("That file is too large. Export the chat without media.")
 
 func readCapped(r io.Reader) ([]byte, error) {
-	b, err := io.ReadAll(io.LimitReader(r, maxText+1))
-	if len(b) > maxText {
+	b, err := io.ReadAll(io.LimitReader(r, maxUpload+1))
+	if len(b) > maxUpload {
 		return nil, errBig
 	}
 	return b, err
@@ -81,6 +84,9 @@ func unpack(b []byte) (string, error) {
 			return "", closeErr
 		}
 		return string(t), nil
+	}
+	if len(b) > maxUpload {
+		return "", errBig
 	}
 	return string(b), nil
 }
